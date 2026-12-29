@@ -7,3 +7,9 @@ Identical source tree at 62e308b4627df822d3c3582d2ec6b8d4f42e28ba.
 The downstream workspace retains the runtime, mobile hosts, tooling and Hello.
 Upstream benchmarks, gallery, other examples and release automation are outside
 the supported subset. See CHANGELOG.md for downstream changes.
+
+Selective Bone Native update from a3d16c759ad886d2d6f03130d8024ece270d4628
+Adapted controls_cards, theme, icons, form_color, progress, turning and switch
+contrast to the existing host protocol. The original fork point above remains.
+Blood Native comparison at 76bf4f8f359edc0e75829ca28a19601ddb602b04
+blood/native tree f7b060b5430586ab81029c8778a625ec1e3d87f0 (unchanged).

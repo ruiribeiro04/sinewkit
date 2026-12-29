@@ -55,3 +55,10 @@
 #layer_peel .slots button{text-align:center;transform:skewX(-22deg);width:80%;justify-self:center}
 #layer_peel .slots button[aria-pressed=true]{transform:skewX(-22deg) translateX(8%)}
 @media(max-width:500px){#samples header a{font-size:24px}#families{gap:10px}#families button{font-size:12px}}
+
+#review{padding:48px 0;border-top:1px solid var(--rule)}
+.review-grid{display:flex;align-items:center;justify-content:space-around;flex-wrap:wrap;gap:32px;margin-top:24px;padding:32px;background:var(--surface);border:1px solid var(--rule);accent-color:var(--tone)}
+.review-grid label{display:grid;gap:8px;margin:12px 0}
+#due{border:1px solid var(--tone);border-radius:24px;padding:10px 18px}
+#due[aria-pressed=true]{background:var(--tone);color:#090909}
+#ring{display:grid;place-items:center;width:120px;height:120px;border-radius:50%;background:radial-gradient(closest-side,var(--surface) 84%,transparent 85%),conic-gradient(var(--tone) var(--part),var(--rule) 0)}

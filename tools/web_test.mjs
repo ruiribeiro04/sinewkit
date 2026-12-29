@@ -44,3 +44,10 @@ const cases=[
   [[1,0,2,3],58*16+7],[[0],53],[[2,2,2,2],4],[[2],44]
 ]
 cases.forEach(([events,expected],kind)=>assert.equal(study(kind,events),expected,'study '+kind))
+
+const review = w.open_ui()
+assert.equal(w.change(review,7,0),1)
+assert.equal(w.change(review,7,0),0)
+assert.equal(w.change(review,4,0.75),0.75)
+assert.equal(w.swatch(0) >>> 0,0xffff4747)
+assert.equal(w.swatch(1),w.swatch(0))

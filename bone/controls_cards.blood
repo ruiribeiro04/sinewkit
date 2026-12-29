@@ -1,0 +1,121 @@
+/// Cards, thin lines, chips, rows of a list and parts that fold open, in the look of the theme. All of them grow with the person's letters.
+namespace bone
+
+/// A box that lifts what is in it from the page. To press all of it, call `v.on_press` inside, and `v.label` when its words are not enough.
+pub fn View.card<Msg>(mut v: View<Msg>, key: str, s: Style, body: |mut View<Msg>| -> ()) {
+    let c = v.colors()
+    v.col(key, s.upon(Style { background: c.card, radius: v.corner(.Medium), padding: v.gap(.Medium), gap: v.gap(.Small), press_opacity: 0.7 }), body)
+}
+
+/// A thin line across, `inset` points shorter where a line of text begins, such as below the words of a row with an icon.
+pub fn View.divider<Msg>(mut v: View<Msg>, key: str, inset: f32) {
+    let thin = 1.0 / std.num.max(v.env.scale, 1.0)
+    let _ = v.begin(key, V_VIEW, Style { dir: .Row, height: thin })
+    if inset > 0.0 { v.space("~in", Style { width: inset }) }
+    v.space("~line", Style { flex: 1.0, height: thin, background: v.colors().line })
+    v.close()
+}
+
+pub struct Chip {
+    pub label: str
+    /// It is chosen: filled with the color of the app.
+    pub on: bool = false
+    /// Before the word, or "".
+    pub icon: str = ""
+    /// A cross behind the word, for a chip that a press takes away. A screen reader says `remove` then.
+    pub remove: str = ""
+}
+
+/// A small word that can be pressed, for filters and for what was chosen. The place for the finger is 44 points high though the chip is lower. Put several into
+/// a `v.row` with `wrap: true` and `gap: 8.0`.
+pub fn View.chip<Msg>(mut v: View<Msg>, key: str, chip: Chip, move msg: Msg) {
+    let c = v.colors()
+    let ink = if chip.on { c.on_accent } else { c.ink }
+    let _ = v.begin(key, V_VIEW, Style { min_height: TOUCH, justify: .Center, press_opacity: 0.6 })
+    v.on_press(move msg)
+    if chip.remove.len() > 0 { v.label("${chip.label}, ${chip.remove}") } else {
+        v.label(chip.label)
+        v.selected(chip.on)
+    }
+    let _ = v.begin("~pill", V_VIEW, Style {
+        dir: .Row, align: .Center, gap: 6.0, min_height: 34.0, padding_x: 14.0, padding_y: 5.0, radius: 17.0 * std.num.max(v.env.font_scale, 1.0)
+        background: if chip.on { c.accent } else { c.fill }
+    })
+    if chip.icon.len() > 0 { v.icon("~icon", chip.icon, 18.0, ink) }
+    v.lines("~word", chip.label, 1, Style { color: ink, shrink: 1.0, ..v.letters(.Label) })
+    if chip.remove.len() > 0 { v.icon("~cross", ICON_CLOSE, 14.0, ink) }
+    v.close()
+    v.close()
+}
+
+pub struct ListRow {
+    pub title: str
+    /// Smaller, below the title.
+    pub note: str = ""
+    /// Before the title, or "".
+    pub icon: str = ""
+    /// At the other end, such as the present setting.
+    pub value: str = ""
+    /// A small arrow at the other end: a press opens a page.
+    pub arrow: bool = false
+    pub danger: bool = false
+}
+
+/// A row such as in the settings of a phone. `msg` is `.None` for a row that only shows something.
+///
+///     v.list_row("sound", bone.ListRow { title: "Sound", value: "Rain", icon: bone.ICON_MUSIC, arrow: true }, .Some(.OpenSound), bone.Style {})
+pub fn View.list_row<Msg>(mut v: View<Msg>, key: str, row: ListRow, move msg: Option<Msg>, s: Style) { v.list_row_with(key, row, move msg, s) { _ => () } }
+
+/// The same with something of your own at its end, such as a switch.
+pub fn View.list_row_with<Msg>(mut v: View<Msg>, key: str, row: ListRow, move msg: Option<Msg>, s: Style, body: |mut View<Msg>| -> ()) {
+    let c = v.colors()
+    let _ = v.begin(key, V_VIEW, s.upon(Style { dir: .Row, align: .Center, gap: 12.0, min_height: 52.0, padding_x: v.gap(.Medium), padding_y: 8.0, press_opacity: 0.6 }))
+    if move msg is .Some(m) {
+        v.on_press(move m)
+        let said = row.title.clone()
+        if row.value.len() > 0 { said.push(", ${row.value}") }
+        if row.note.len() > 0 { said.push(", ${row.note}") }
+        v.label(said)
+    }
+    let ink = if row.danger { c.danger } else { c.ink }
+    if row.icon.len() > 0 { v.icon("~icon", row.icon, 24.0, if row.danger { ink } else { c.soft }) }
+    let _ = v.wrap("~words", V_VIEW, Style { flex: 1.0, gap: 2.0 })
+    v.text("~title", row.title, Style { color: ink, ..v.letters(.Body) })
+    if row.note.len() > 0 { v.text("~note", row.note, v.letters(.Caption)) }
+    v.close()
+    if row.value.len() > 0 { v.lines("~value", row.value, 1, Style { color: c.soft, max_width: v.env.width * 0.45, ..v.letters(.Body) }) }
+    if !v.skips() { body(mut v) }
+    if row.arrow { v.icon("~arrow", if HAS_RTL && v.is_rtl() { ICON_CHEVRON_LEFT } else { ICON_CHEVRON_RIGHT }, 18.0, c.faint) }
+    v.close()
+}
+
+/// A line that opens what is below it, and closes it again. `open` is in your state, and `msg` turns it around. What is inside exists only while it is open.
+///
+///     v.fold("more", "More about it", s.more, .More, bone.Style {}) { mut v => v.text("words", "It is made of wood.", v.letters(.Body)) }
+pub fn View.fold<Msg>(mut v: View<Msg>, key: str, title: str, open: bool, move msg: Msg, s: Style, body: |mut View<Msg>| -> ()) {
+    let c = v.colors()
+    let _ = v.begin(key, V_VIEW, s)
+    let turn = v.spring("~turn", if open { 180.0 } else { 0.0 }, SNAPPY)
+    let _ = v.begin("~head", V_VIEW, Style { dir: .Row, align: .Center, gap: 12.0, min_height: 48.0, padding_y: 8.0, press_opacity: 0.6 })
+    v.on_press(move msg)
+    v.label(title)
+    v.state(if open { "Expanded" } else { "Collapsed" })
+    v.text("~title", title, Style { flex: 1.0, weight: .Medium, ..v.letters(.Body) })
+    v.space_turned("~arrow", ICON_CHEVRON_DOWN, 20.0, c.soft, turn)
+    v.close()
+    if open {
+        let seen = 1.0 - std.num.max(0.0, std.num.min(1.0, v.spring_from("~seen", 1.0, 0.0, SNAPPY)))
+        // The parts inside have the names that the app gives them, below that of the fold.
+        let _ = v.wrap("~inside", V_VIEW, Style { gap: v.gap(.Small), padding_bottom: v.gap(.Small), opacity: seen })
+        if !v.skips() { body(mut v) }
+        v.close()
+    }
+    v.close()
+}
+
+/// An icon that is turned by so many degrees.
+priv fn View.space_turned<Msg>(mut v: View<Msg>, key: str, path: str, size: f32, ink: Color, turn: f32) {
+    let _ = v.begin(key, V_VIEW, Style { width: size, height: size, rotate: turn })
+    v.icon("~icon", path, size, ink)
+    v.close()
+}

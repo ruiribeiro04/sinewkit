@@ -1,0 +1,116 @@
+/// Choosing a color.
+namespace bone
+
+/// A color as people choose one. Keep this in your state and not the finished color: a black one no longer knows which color it was.
+@derive(Copy, Eq)
+pub struct Shade {
+    /// Around the circle, from 0 to 1: red, yellow, green, blue, and red again.
+    pub hue: f32 = 0.0
+    /// From gray, 0, to full, 1.
+    pub full: f32 = 1.0
+    /// From black, 0, to bright, 1.
+    pub light: f32 = 1.0
+}
+
+pub fn Shade.color(s: Shade) -> Color {
+    let third: f32 = 1.0 / 3.0
+    rgb(s.part(0.0) << 16 | s.part(2.0 * third) << 8 | s.part(third))
+}
+
+/// How much of one of the three lights, from 0 to 255.
+priv fn Shade.part(s: Shade, shift: f32) -> u32 {
+    let x = (s.hue + shift) * 6.0
+    let at = x - (x / 6.0).floor() * 6.0
+    let up = std.num.max(0.0, std.num.min(1.0, (at - 3.0).abs() - 1.0))
+    let much = s.light * (1.0 - s.full + s.full * up)
+    (std.num.max(0.0, std.num.min(1.0, much)) * 255.0 + 0.5).to_u32()
+}
+
+pub fn Shade.of(c: Color) -> Shade {
+    let r = ((c.argb >> 16) & 255).to_f32() / 255.0
+    let g = ((c.argb >> 8) & 255).to_f32() / 255.0
+    let b = (c.argb & 255).to_f32() / 255.0
+    let most = std.num.max(r, std.num.max(g, b))
+    let span = most - std.num.min(r, std.num.min(g, b))
+    if span <= 0.0 { return Shade { hue: 0.0, full: 0.0, light: most } }
+    let turn = if most == r { (g - b) / span } else if most == g { 2.0 + (b - r) / span } else { 4.0 + (r - g) / span }
+    Shade { hue: (if turn < 0.0 { turn + 6.0 } else { turn }) / 6.0, full: span / most, light: most }
+}
+
+/// "#DC1F3A".
+pub fn Color.hex(c: Color) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('#')
+    for i in 0u32..6u32 {
+        let n = ((c.argb >> (20 - i * 4)) & 15).to_u8()
+        out.push_byte(if n < 10 { '0' + n } else { 'A' + (n - 10) })
+    }
+    out.into_str_lossy()
+}
+
+pub struct ColorLook {
+    /// Colors to take with one press, above the sliders.
+    pub ready: Vec<Color> = []
+    /// Shows the sliders.
+    pub any: bool = true
+    /// The words of the sliders, in the language of the app.
+    pub hue: str = "Color"
+    pub full: str = "Strength"
+    pub light: str = "Brightness"
+}
+
+/// Ready colors to press, and three sliders for any other, each below a strip that shows where it leads.
+///
+///     v.color_picker("paint", s.paint, bone.ColorLook { ready: [RED, BLUE] }, bone.Style {}) { to => .Paint(to) }
+pub fn View.color_picker<Msg>(mut v: View<Msg>, key: str, now: Shade, look: ColorLook, s: Style, send: |Shade| -> Msg) {
+    let c = v.colors()
+    let _ = v.begin(key, V_VIEW, s.upon(Style { gap: v.gap(.Small) }))
+    let color = now.color()
+    if !look.ready.is_empty() {
+        let _ = v.wrap("~ready", V_VIEW, Style { dir: .Row, wrap: true, gap: 4.0 })
+        for n in 0..look.ready.len() {
+            let one = look.ready[n]
+            let mine = one.argb & 0xFF_FFFF == color.argb & 0xFF_FFFF
+            let _ = v.begin("~ready$n", V_VIEW, Style { width: TOUCH, height: TOUCH, align: .Center, justify: .Center, press_opacity: 0.6 })
+            v.on_press(send(Shade.of(one)))
+            v.label(one.hex())
+            v.selected(mine)
+            let _ = v.begin("~spot", V_VIEW, Style { width: 34.0, height: 34.0, radius: 17.0, background: one, border_width: 1.0, border_color: c.line, align: .Center, justify: .Center })
+            if mine { v.icon("~on", ICON_CHECK, 20.0, one.readable()) }
+            v.close()
+            v.close()
+        }
+        v.close()
+    }
+    if look.any {
+        let _ = v.wrap("~now", V_VIEW, Style { dir: .Row, align: .Center, gap: 12.0 })
+        v.space("~sample", Style { width: 44.0, height: 44.0, radius: v.corner(.Small), background: color, border_width: 1.0, border_color: c.line })
+        v.text("~hex", color.hex(), Style { tabular: true, ..v.letters(.Body) })
+        v.close()
+        // The phones' sliders go from left to right everywhere, so these strips do too.
+        let _ = v.wrap("~sliders", V_VIEW, Style {})
+        if HAS_RTL { v.rtl(false) }
+        let _ = v.wrap("~hue-strip", V_VIEW, color_strip())
+        for n in 0..6 {
+            let from = n.to_f32() / 6.0
+            v.space("~hue$n", Style { flex: 1.0, background: Shade { hue: from }.color(), gradient_to: Shade { hue: from + 1.0 / 6.0 }.color(), gradient_angle: 90.0 })
+        }
+        v.close()
+        v.color_slider("~hue", look.hue, now.hue) { x => send(Shade { hue: x, ..now }) }
+        v.color_scale("~full-strip", Shade { full: 0.0, ..now }.color(), Shade { full: 1.0, ..now }.color())
+        v.color_slider("~full", look.full, now.full) { x => send(Shade { full: x, ..now }) }
+        v.color_scale("~light-strip", Shade { light: 0.0, ..now }.color(), Shade { light: 1.0, ..now }.color())
+        v.color_slider("~light", look.light, now.light) { x => send(Shade { light: x, ..now }) }
+        v.close()
+    }
+    v.close()
+}
+
+priv fn color_strip() -> Style { Style { dir: .Row, align: .Stretch, height: 12.0, radius: 6.0, overflow: .Hidden, margin_top: 8.0 } }
+
+priv fn View.color_scale<Msg>(mut v: View<Msg>, key: str, from: Color, to: Color) { v.space(key, Style { background: from, gradient_to: to, gradient_angle: 90.0, ..color_strip() }) }
+
+priv fn View.color_slider<Msg>(mut v: View<Msg>, key: str, name: str, value: f32, send: |f32| -> Msg) {
+    v.slider(key, value, CLEAR, Style { height: TOUCH }, send)
+    v.set_str(v.tree.nodes.len().to_u32() - 1, K_ACCESSIBILITY_LABEL, name)
+}

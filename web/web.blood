@@ -11,6 +11,12 @@ fn draw(s: State, mut v: bone.View<Msg>) {
         v.button("add", "One more", .Add, bone.Style {})
         v.button("reset", "Reset", .Reset, bone.Style {})
         v.switch("theme", s.dark, bone.rgb(0xE23022)) { on => .Dark(on) }
+        v.card("review", bone.Style {}) { mut v =>
+            v.chip("filter", bone.Chip { label: "Due only", on: s.dark }, .Dark(!s.dark))
+            let progress = bone.Progress { value: s.amount }
+            v.progress("bar", progress, bone.Style {})
+            v.progress_ring("ring", 48.0, progress)
+        }
         v.slider("level", s.amount, bone.rgb(0xE23022), bone.Style { width: 240.0 }) { x => .Amount(x) }
     }
 }
@@ -39,6 +45,7 @@ pub fn change(handle: u64, event: u32, value: f32) -> f32 {
         if event == 2 { ui.tap("panel/reset") }
         if event == 3 { ui.flip("panel/theme", value > 0.5) }
         if event == 4 { ui.slide("panel/level", value) }
+        if event == 7 { ui.tap("panel/review/filter") }
         h.state = ui.app.state
         if event <= 2 {
             let count = ui.text("panel/value")
@@ -46,7 +53,7 @@ pub fn change(handle: u64, event: u32, value: f32) -> f32 {
             let reset = ui.text("panel/reset")
             h.labels = "$count|$add|$reset"
         }
-        if event == 3 || event == 5 {
+        if event == 3 || event == 5 || event == 7 {
             if h.state.dark { 1.0 } else { 0.0 }
         } else if event == 4 || event == 6 { h.state.amount }
         else { h.state.count.to_f32() }
@@ -98,4 +105,10 @@ pub fn study_step(kind: u32, state: u32, i: u32) -> u32 {
     ]
     let next = sinewkit.advance(kinds[kind.to_u64()],s,i,[1,2,1,2])
     (next.value << 4) | next.mask
+}
+
+@export("swatch")
+pub fn swatch(hue: f32) -> u32 {
+    let shade = bone.Shade { hue: hue, full: 0.72, light: 1.0 }
+    shade.color().argb
 }

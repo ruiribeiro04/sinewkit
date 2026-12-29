@@ -113,6 +113,7 @@ pub fn View.on_submit<Msg>(mut v: View<Msg>, move msg: Msg) {
 pub fn View.focused<Msg>(v: View<Msg>, key: str) -> bool { v.id(key) == v.focus }
 
 pub fn View.switch<Msg>(mut v: View<Msg>, key: str, on: bool, tint: Color, send: |bool| -> Msg) {
+    let tint = v.accent_for(tint)
     let id = v.id(key)
     let android = v.env.platform is .Android
     let i = v.leaf(key, if android { V_SWITCH_ANDROID } else { V_SWITCH }, Style {})
@@ -121,10 +122,10 @@ pub fn View.switch<Msg>(mut v: View<Msg>, key: str, on: bool, tint: Color, send:
     if android {
         v.set_bool(i, K_ON, on)
         v.set_bool(i, K_ENABLED, true)
-        let off = if v.env.dark { WHITE.fade(0.3) } else { BLACK.fade(0.26) }
-        v.set_color(i, K_TRACK_COLOR_FOR_FALSE, off)
-        if !on { v.set_color(i, K_TRACK_TINT_COLOR, off) }
         if tint.argb != 0 {
+            let off = if v.tree.on_dark(i, v.env.dark) { WHITE } else { rgb(0x202124) }
+            v.set_color(i, K_TRACK_COLOR_FOR_FALSE, off)
+            if !on { v.set_color(i, K_TRACK_TINT_COLOR, off) }
             v.set_color(i, K_TRACK_COLOR_FOR_TRUE, tint)
             if on { v.set_color(i, K_TRACK_TINT_COLOR, tint) }
             v.set_color(i, K_THUMB_TINT_COLOR, WHITE)
@@ -509,4 +510,14 @@ pub fn View.drop_scrolls<Msg>(mut v: View<Msg>) {
         n += 1
     }
     v.scrolls = move kept
+}
+pub fn Tree.on_dark(t: Tree, node: u32, dark: bool) -> bool {
+    let at = node
+    while at != NONE {
+        let c = t.nodes[at.to_u64()].style.background
+        // Half see-through or more says little.
+        if c.argb >> 24 > 127 { return c.bright() < 0.18 }
+        at = t.nodes[at.to_u64()].parent
+    }
+    dark
 }

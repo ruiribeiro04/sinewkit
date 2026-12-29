@@ -3,7 +3,7 @@ import json, re, subprocess, sys
 from pathlib import Path
 
 bone = 'c93cfcf70958a81523ae0fb8c3ce2e07f9abe26f'
-blood = '57046d91939df033e3085ebb797788350c4bfbb7'
+blood = '76bf4f8f359edc0e75829ca28a19601ddb602b04'
 pattern = r'^pub fn View\.(\w+)'
 def methods(repo, rev, folder):
     data = subprocess.check_output(['git','-C',repo,'grep','-h','^pub fn View[.]',rev,'--',folder],text=True)
@@ -13,13 +13,14 @@ fork = methods('.',bone,'bone')
 original = methods(sys.argv[1],blood,'blood/native')
 groups = {
     'Motion':'moves movesrows pose spring tilt',
-    'Layout & lists':'list lists_more layout rtl block',
+    'Layout & lists':'controls_cards list lists_more layout rtl block',
     'Navigation':'nav tabs bars_droid',
-    'Input':'controls pick person more hit',
-    'Media & graphics':'art docs svg stream pic frame',
+    'Input':'form_color controls pick person more hit',
+    'Media & graphics':'icons art docs svg stream pic frame',
     'Accessibility':'a11y',
     'Events & data':'task live keep news',
     'Composition':'view',
+    'Theme':'theme', 'Feedback':'progress',
 }
 rows = []
 for folder in ('sinewkit','bone'):
@@ -30,7 +31,7 @@ for folder in ('sinewkit','bone'):
             if not m: continue
             key = m[1]
             origin = 'SinewKit'
-            if folder=='bone' and key in fork:
+            if folder=='bone' and (key in fork or key == 'turning' or path.stem in ('controls_cards','theme','icons','form_color','progress')):
                 origin = 'Blood Native' if key in original else 'Bone Native'
             family = next((g for g,names in groups.items() if path.stem in names.split()),'Runtime')
             if path.stem=='study': family='Study controls'

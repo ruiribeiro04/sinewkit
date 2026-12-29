@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.1.0-alpha.1
 
+- Update Blood to 0.0.26. Omit explicit full LTO on iOS pending verification of anomalyco/blood#11481.
+- Port selected Bone Native controls and switch contrast while preserving the mobile bridge. See [UPSTREAM](UPSTREAM).
 - Add 16 four-slot study controls with native views, shared Blood state transitions, interactive WebAssembly examples and a linked gallery.
 First independent SinewKit preview, based on the [upstream snapshot](UPSTREAM).
 

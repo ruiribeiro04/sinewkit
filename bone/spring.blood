@@ -112,3 +112,22 @@ pub fn View.drop_springs<Msg>(mut v: View<Msg>) {
 
 /// A spring that begins at `x`.
 pub fn View.start_spring<Msg>(mut v: View<Msg>, id: Id, x: f32) { v.springs.push(Spring { id, x, to: x, motion: SMOOTH, turn: v.turn }) }
+pub fn View.turning<Msg>(mut v: View<Msg>, key: str, speed: f32) -> f32 {
+    let id = v.id(key)
+    for i in 0..v.springs.len() {
+        if v.springs[i].id != id { continue }
+        if v.probe.kind == P_NONE {
+            v.springs[i].turn = v.turn
+            // Nothing pulls at it and nothing slows it down.
+            v.springs[i].v = speed
+            v.springs[i].x -= v.springs[i].x.floor()
+            v.moving = true
+        }
+        return v.springs[i].x
+    }
+    if v.probe.kind == P_NONE {
+        v.springs.push(Spring { id, x: 0.0, v: speed, to: UNSET, motion: Motion { stiffness: 0.0, damping: 0.0 }, turn: v.turn })
+        v.moving = true
+    }
+    0.0
+}

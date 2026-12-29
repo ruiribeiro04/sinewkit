@@ -125,7 +125,7 @@ write("bone/package.blood",
     'Package {\n    name: "bone"\n    version: "' + VERSION + '"\n' + ffi("bone") + "}\n")
 first = '"ota", ' if engine else ""
 # The compiler pin matches the version in tools/get-blood.sh.
-write("workspace.blood", f'Workspace {{ members: ["bone", "sinewkit", {first}"entry", "droid", "{app}"], toolchain: "0.0.25" }}\n')
+write("workspace.blood", f'Workspace {{ members: ["bone", "sinewkit", {first}"entry", "droid", "{app}"], toolchain: "0.0.26" }}\n')
 # One front door for each phone.
 for door in ("entry", "droid"):
     write(f"{door}/package.blood",

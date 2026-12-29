@@ -1,0 +1,101 @@
+/// Bars and rings that show how far something is. They are drawn from ordinary views, so they look the same on both phones.
+namespace bone
+
+/// Stands for "nobody knows how long it takes": the bar or the ring moves.
+pub const MOVING: f32 = UNSET
+
+pub struct Progress {
+    /// From 0 to 1. Left out, it moves. While it does, the page is drawn in every frame, so take it away when the work is done.
+    pub value: f32 = MOVING
+    /// What is done, and what lies below it. Left out, the first is the blue of the phone and the second a pale copy of it.
+    pub color: Color = Color { argb: 0 }
+    pub track: Color = Color { argb: 0 }
+    /// How thick the line is.
+    pub width: f32 = 4.0
+    /// What a screen reader says before "40%", such as "Download".
+    pub label: str = ""
+    /// What it says while it moves.
+    pub busy: str = "In progress"
+}
+
+/// A bar, as wide as its place or `width` in the style. A new value glides there.
+pub fn View.progress<Msg>(mut v: View<Msg>, key: str, p: Progress, s: Style) {
+    let overflow: Overflow = .Hidden
+    let (color, track) = p.colors(v.accent())
+    let _ = v.begin(key, V_VIEW, Style { height: if s.height == UNSET { p.width } else { s.height }, radius: if s.radius == UNSET { p.width / 2.0 } else { s.radius }, background: track, overflow, ..s })
+    v.tell_progress(p)
+    if p.value == MOVING {
+        // A piece runs through from one end to the other, and is out of sight for a moment.
+        let at = if v.env.reduce_motion { 0.5 } else { v.turning("~run", 0.7) }
+        let from = at * 1.6 - 0.45
+        let left = std.num.max(from, 0.0)
+        let right = std.num.min(from + 0.45, 1.0)
+        v.progress_piece(left, std.num.max(right - left, 0.0), color)
+    } else {
+        v.progress_piece(0.0, v.progress_at(p.value), color)
+    }
+    v.close()
+}
+
+/// A ring that is `size` wide and high. It fills from the top, as a clock goes.
+pub fn View.progress_ring<Msg>(mut v: View<Msg>, key: str, size: f32, p: Progress) {
+    let (color, track) = p.colors(v.accent())
+    let _ = v.begin(key, V_VIEW, Style { width: size, height: size })
+    v.tell_progress(p)
+    let moves = p.value == MOVING
+    let part = if moves { 0.28 } else { v.progress_at(p.value) }
+    let r = std.num.max((size - p.width) / 2.0, 0.5)
+    let line = Shape { fill: .None, stroke_width: p.width, stroke_cap: .Round }
+    let place: Position = .Absolute
+    let look = Style { position: place, left: 0.0, top: 0.0 }
+    let _ = v.svg_begin("~track", Svg { width: size, height: size }, look)
+    v.circle("d", size / 2.0, size / 2.0, r, Shape { stroke: .Solid(track), ..line })
+    v.close()
+    // Only this one turns, which the phones do without drawing it anew.
+    let turn = if moves && !v.env.reduce_motion { v.turning("~turn", 0.9) * 360.0 } else { 0.0 }
+    let _ = v.svg_begin("~done", Svg { width: size, height: size }, Style { rotate: turn, ..look })
+    if part >= 0.999 {
+        v.circle("d", size / 2.0, size / 2.0, r, Shape { stroke: .Solid(color), ..line })
+    } else if part > 0.001 {
+        v.path("d", ring_path(size, r, part), Shape { stroke: .Solid(color), ..line })
+    }
+    v.close()
+    v.close()
+}
+
+/// The path of a part of a ring, from the top.
+priv fn ring_path(size: f32, r: f32, part: f32) -> str {
+    let turn = part * 2.0 * std.f32.PI
+    let mid = size / 2.0
+    let x = mid + r * turn.sin()
+    let y = mid - r * turn.cos()
+    let far = if part > 0.5 { 1u32 } else { 0u32 }
+    "M${mid} ${mid - r}A$r $r 0 $far 1 $x $y"
+}
+
+priv fn Progress.colors(p: Progress, accent: Color) -> (Color, Color) {
+    let color = if p.color.argb != 0 { p.color } else { accent }
+    (color, if p.track.argb != 0 { p.track } else { color.fade(0.2) })
+}
+
+priv fn View.tell_progress<Msg>(mut v: View<Msg>, p: Progress) {
+    if p.label.len() > 0 { v.label(p.label) }
+    v.state(if p.value == MOVING { p.busy.clone() } else { percent(p.value) })
+}
+
+/// Where the bar stands now, on its way to `value`.
+priv fn View.progress_at<Msg>(mut v: View<Msg>, value: f32) -> f32 {
+    let x = v.spring("~at", std.num.max(0.0f32, std.num.min(1.0f32, value)), SMOOTH)
+    std.num.max(0.0f32, std.num.min(1.0f32, x))
+}
+
+priv fn View.progress_piece<Msg>(mut v: View<Msg>, left: f32, wide: f32, color: Color) {
+    let _ = v.begin("~line", V_VIEW, Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, dir: .Row })
+    if left > 0.0 { v.space("~before", Style { width_pct: left * 100.0 }) }
+    v.space("~done", Style { width_pct: wide * 100.0, background: color })
+    v.close()
+}
+pub fn percent(part: f32) -> str {
+    let whole = (std.num.max(0.0f32, std.num.min(1.0f32, part)) * 100.0).round().to_u32()
+    "$whole%"
+}

@@ -99,6 +99,8 @@ pub struct Reply {
 }
 
 pub struct View<Msg> {
+    suit: Theme = Theme {}
+    suited: bool = false
     pub env: Env = Env {}
     tree: Tree
     msgs: Vec<Msg> = []
@@ -146,6 +148,8 @@ pub struct View<Msg> {
 pub fn View.new<Msg>() -> View<Msg> { View<Msg> { tree: Tree { text: std.bytes.Bytes.new() } } }
 
 pub fn View.start<Msg>(mut v: View<Msg>, env: Env) {
+    v.suited = false
+    v.suit = Theme {}
     v.env = env
     v.tree.clear()
     v.msgs.clear()
@@ -171,9 +175,10 @@ pub fn View.start<Msg>(mut v: View<Msg>, env: Env) {
 
 pub fn View.finish<Msg>(mut v: View<Msg>) { v.close() }
 
-pub fn View.ink<Msg>(v: View<Msg>) -> Color { if v.env.dark { WHITE } else { BLACK } }
+pub fn View.ink<Msg>(v: View<Msg>) -> Color { if v.suited { v.colors().ink } else if v.env.dark { WHITE } else { BLACK } }
 
 pub fn View.paper<Msg>(v: View<Msg>) -> Color {
+    if v.suited { return v.colors().paper }
     if !v.env.dark { WHITE } else if v.env.platform is .Android { rgb(0x111111) } else { BLACK }
 }
 

@@ -11,7 +11,7 @@ Read the user's project instructions. Locate a clean SinewKit checkout, or run
   cd sinewkit
 Read AGENTS.md, README.md, docs/architecture.md and examples/hello/app.blood.
 Record git rev-parse HEAD. Check blood --version, clang --version and python3 --version.
-Use Blood 0.0.25, Bash, Clang and Python 3.10 or later. For supported hosts,
+Use Blood 0.0.26, Bash, Clang and Python 3.10 or later. For supported hosts,
 inspect tools/get-blood.sh before using it. It verifies the compiler archive.
 Keep any installed toolchain intact and add the pinned compiler to this shell's PATH.
 Avoid privileged changes. Use blood guide and blood guide std for language details.

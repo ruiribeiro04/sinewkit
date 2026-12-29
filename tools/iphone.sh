@@ -20,7 +20,7 @@ if [ -z "$library" ]; then rm -rf "$out"; fi
 mkdir -p "$out"
 # Built for size. Code that calculates a lot, such as the sound of the rain, takes about 40% longer than with BONE_OPT=3.
 # --symbols: names and lines for crash reports. They end up in NAME.app.dSYM and not in the app, see below.
-blood build entry ${BONE_BUILD:---release --opt=${BONE_OPT:-z} --lto=full --symbols} --emit staticlib --target $target -o build/$kind/libapp.a
+blood build entry ${BONE_BUILD:---release --opt=${BONE_OPT:-z} --symbols} --emit staticlib --target $target -o build/$kind/libapp.a
 frameworks=(-framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework CoreText
   -framework AudioToolbox -framework AVFAudio -framework MediaPlayer -lobjc)
 # Only an app that shows notifications says BoneNotify in its Info.plist.

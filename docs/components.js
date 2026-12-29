@@ -123,12 +123,13 @@ function select(scroll) {
 }
 async function load() {
   try {
-    const response = await fetch('media/sinewkit.wasm?v=3')
+    const response = await fetch('media/sinewkit.wasm?v=4')
     if (!response.ok) throw Error('HTTP '+response.status)
     const {instance} = await WebAssembly.instantiate(await response.arrayBuffer(),{})
     wasm = instance.exports
     handle = wasm.open_ui()
     mountStudies(wasm)
+    mountReview(wasm)
     el('preview').hidden = false
     select(true)
     el('status').textContent = 'Blood / WebAssembly'
@@ -209,6 +210,7 @@ function renderIndex() {
     const source = node('a',path+' ↗')
     source.href='https://github.com/ruiribeiro04/sinewkit/blob/main/'+path
     entry.append(source)
+    if (["chip","card","progress","progress_ring"].includes(key)) { const link=node("a","Review card ↑"); link.href="#review"; entry.append(link) }
     if (['tilt','fan','flip','inspect','button','switch','slider',...samples.map(item=>item[0])].includes(key)) {
       const demo=node('a','Live study ↑')
       demo.href='#'+(key==='tilt'?'motion':key)
@@ -221,3 +223,24 @@ function renderIndex() {
 }
 el('query').oninput=el('family').onchange=renderIndex
 renderIndex()
+
+function mountReview(w) {
+  const ui = w.open_ui()
+  const card = el('review')
+  el('due').onclick = () => {
+    const due = !!w.change(ui,7,0)
+    el('due').setAttribute('aria-pressed',String(due))
+    el('deck').textContent = due ? 'Due today' : 'Full deck'
+  }
+  function paint() {
+    const percent = Math.round(100*w.change(ui,4,el('fraction').value/100))
+    const rgb = w.swatch(el('hue').value/360) & 0xffffff
+    card.style.setProperty('--tone','#'+rgb.toString(16).padStart(6,'0'))
+    card.style.setProperty('--part',percent+'%')
+    el('done').value = percent
+    el('ring').textContent = percent+'%'
+  }
+  el('fraction').oninput = el('hue').oninput = paint
+  paint()
+  card.hidden = false
+}

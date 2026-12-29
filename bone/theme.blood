@@ -1,0 +1,287 @@
+/// One look for the whole app: colors for light and dark, corners, distances and kinds of text in one place. All ready-made parts take theirs from here.
+/// What is left open is as it always was on the phone, so an app without a theme needs none of this.
+namespace bone
+
+/// The colors of one half of a theme, for light or for dark. An open one, `Color {}`, is the usual one.
+@derive(Copy, Eq)
+pub struct Colors {
+    /// The color of the app: what can be pressed, what is chosen. A dark half without its own takes that of the light one.
+    pub accent: Color = Color { argb: 0 }
+    /// What is written on it. Left open, it is white or black, whichever can be read.
+    pub on_accent: Color = Color { argb: 0 }
+    /// Letters, less important letters, and hints in empty fields.
+    pub ink: Color = Color { argb: 0 }
+    pub soft: Color = Color { argb: 0 }
+    pub faint: Color = Color { argb: 0 }
+    /// The page, a card on it, what lies above the page such as a sheet, and what can be typed in or chosen.
+    pub paper: Color = Color { argb: 0 }
+    pub card: Color = Color { argb: 0 }
+    pub raised: Color = Color { argb: 0 }
+    pub fill: Color = Color { argb: 0 }
+    /// Thin lines between things.
+    pub line: Color = Color { argb: 0 }
+    pub danger: Color = Color { argb: 0 }
+    pub good: Color = Color { argb: 0 }
+    pub warning: Color = Color { argb: 0 }
+}
+
+@derive(Copy, Eq)
+pub struct Theme {
+    pub light: Colors = Colors {}
+    pub dark: Colors = Colors {}
+    /// Corners of small things such as a checkbox, of fields, buttons and cards, and of sheets.
+    pub corner_small: f32 = 6.0
+    pub corner: f32 = 12.0
+    pub corner_large: f32 = 28.0
+    /// Distances: between things that belong together, around what is in a card or at the edge of a page, and between groups.
+    pub gap_small: f32 = 8.0
+    pub gap: f32 = 16.0
+    pub gap_large: f32 = 24.0
+    /// The font of all kinds of text below that name none: `v.font("Inter")`, or one of the phone's.
+    pub font: Font = .System
+    pub title: Style = Style { font_size: 34.0, weight: .Medium, line_height: 42.0, letter_spacing: -0.8 }
+    pub heading: Style = Style { font_size: 22.0, weight: .Medium, line_height: 30.0, letter_spacing: -0.4 }
+    pub body: Style = Style { font_size: 17.0, line_height: 24.0 }
+    /// The words on buttons and above fields.
+    pub label: Style = Style { font_size: 15.0, weight: .Medium, line_height: 20.0 }
+    pub caption: Style = Style { font_size: 13.0, line_height: 18.0 }
+}
+
+@derive(Copy, Eq)
+pub enum Size { Small, Medium, Large }
+
+/// The kinds of text in a theme.
+@derive(Copy, Eq)
+pub enum Kind { Title, Heading, Body, Label, Caption }
+
+/// Nothing that can be pressed is smaller than this, on any side.
+pub const TOUCH: f32 = 44.0
+
+priv const THEME_LIGHT: Colors = Colors {
+    accent: rgb(0x007AFF), ink: BLACK, soft: rgb(0x636368), faint: rgb(0x8A8A8F), paper: WHITE, card: rgb(0xF4F4F6), raised: WHITE, fill: rgb(0xE9E9EC)
+    line: Color { argb: 0x2900_0000 }, danger: rgb(0xD92D20), good: rgb(0x18794E), warning: rgb(0x8F5B00)
+}
+priv const THEME_DARK: Colors = Colors {
+    accent: rgb(0x0A84FF), ink: WHITE, soft: rgb(0xA6A6AD), faint: rgb(0x85858C), paper: BLACK, card: rgb(0x1C1C1E), raised: rgb(0x1C1C1E), fill: rgb(0x2A2A2D)
+    line: Color { argb: 0x29FF_FFFF }, danger: rgb(0xFF6B62), good: rgb(0x4CC38A), warning: rgb(0xE2B340)
+}
+
+/// Gives the whole app this look. Call it first in `draw`, before anything is drawn:
+///
+///     v.theme(bone.Theme { light: bone.Colors { accent: bone.rgb(0xDC1F3A) }, corner: 16.0 })
+///
+/// The person's light or dark still counts. A style that you give a part wins over the theme.
+pub fn View.theme<Msg>(mut v: View<Msg>, t: Theme) {
+    v.suit = t
+    v.suited = true
+    if !v.tree.nodes.is_empty() { v.tree.nodes[0].style.background = v.colors().paper }
+}
+
+pub fn either(own: Color, usual: Color) -> Color { if own.argb != 0 { own } else { usual } }
+
+/// The colors of the theme for the light or dark that the person has now. None of them is open.
+pub fn View.colors<Msg>(v: View<Msg>) -> Colors {
+    let usual = if v.env.dark { THEME_DARK } else { THEME_LIGHT }
+    if v.env.dark && v.env.platform is .Android {
+        usual.paper = rgb(0x111111)
+        usual.card = rgb(0x1E1E20)
+    }
+    if !v.suited {
+        usual.on_accent = WHITE
+        return usual
+    }
+    let own = if v.env.dark { v.suit.dark } else { v.suit.light }
+    let accent = if own.accent.argb != 0 { own.accent } else { either(v.suit.light.accent, usual.accent) }
+    let ink = either(own.ink, usual.ink)
+    Colors {
+        accent, on_accent: either(own.on_accent, if v.accent_is_own() { accent.readable() } else { WHITE }), ink
+        soft: either(own.soft, if own.ink.argb != 0 { ink.fade(0.68) } else { usual.soft }), faint: either(own.faint, if own.ink.argb != 0 { ink.fade(0.5) } else { usual.faint })
+        paper: either(own.paper, usual.paper), card: either(own.card, usual.card), raised: either(own.raised, usual.raised), fill: either(own.fill, usual.fill)
+        line: either(own.line, if own.ink.argb != 0 { ink.fade(0.16) } else { usual.line })
+        danger: either(own.danger, usual.danger), good: either(own.good, usual.good), warning: either(own.warning, usual.warning)
+    }
+}
+
+/// White or black, whichever is easier to read on this color.
+pub fn Color.readable(c: Color) -> Color { if c.bright() > 0.3 { BLACK } else { WHITE } }
+
+/// How bright a color looks, from 0 to 1, close enough for `readable`.
+pub fn Color.bright(c: Color) -> f32 { 0.2126 * part_light(c, 16) + 0.7152 * part_light(c, 8) + 0.0722 * part_light(c, 0) }
+
+priv fn part_light(c: Color, shift: u32) -> f32 {
+    let x = ((c.argb >> shift) & 255).to_f32() / 255.0
+    x * x
+}
+
+/// Whether the app has said what its color is.
+pub fn View.accent_is_own<Msg>(v: View<Msg>) -> bool { v.suited && (v.suit.light.accent.argb != 0 || v.env.dark && v.suit.dark.accent.argb != 0) }
+
+/// The color of the app, or the blue of the phone.
+pub fn View.accent<Msg>(v: View<Msg>) -> Color { v.colors().accent }
+
+/// The app's color for a control of the phone that was given none. Without one of its own the control keeps the phone's.
+pub fn View.accent_for<Msg>(v: View<Msg>, given: Color) -> Color { if given.argb == 0 && v.accent_is_own() { v.colors().accent } else { given } }
+
+/// A kind of text from the theme, with its color: `v.text("name", s.name, v.letters(.Body))`, or `Style { color: c.soft, ..v.letters(.Body) }`.
+pub fn View.letters<Msg>(v: View<Msg>, kind: Kind) -> Style {
+    let s = match kind {
+        .Title => v.suit.title
+        .Heading => v.suit.heading
+        .Body => v.suit.body
+        .Label => v.suit.label
+        .Caption => v.suit.caption
+    }
+    let c = v.colors()
+    if s.color.argb == 0 { s.color = if kind is .Caption { c.soft } else { c.ink } }
+    if s.font is .System { s.font = v.suit.font }
+    s
+}
+
+pub fn View.corner<Msg>(v: View<Msg>, size: Size) -> f32 {
+    match size {
+        .Small => v.suit.corner_small
+        .Medium => v.suit.corner
+        .Large => v.suit.corner_large
+    }
+}
+
+pub fn View.gap<Msg>(v: View<Msg>, size: Size) -> f32 {
+    match size {
+        .Small => v.suit.gap_small
+        .Medium => v.suit.gap
+        .Large => v.suit.gap_large
+    }
+}
+
+/// The style that an app gave a ready-made part, on top of what the part has by itself. What `s` says wins, the rest is as in `base`.
+pub fn Style.upon(s: Style, base: Style) -> Style {
+    let b = base
+    // One distance for all sides wins over those that the part has for some of them.
+    if s.padding != UNSET || s.padding_x != UNSET {
+        b.padding_left = UNSET
+        b.padding_right = UNSET
+        b.padding_start = UNSET
+        b.padding_end = UNSET
+        b.padding_x = UNSET
+    }
+    if s.padding != UNSET || s.padding_y != UNSET {
+        b.padding_top = UNSET
+        b.padding_bottom = UNSET
+        b.padding_y = UNSET
+    }
+    if s.width != UNSET { b.width_pct = UNSET }
+    if s.height != UNSET { b.min_height = UNSET }
+    Style {
+        flex: over(s.flex, b.flex)
+        grow: over(s.grow, b.grow)
+        shrink: over(s.shrink, b.shrink)
+        basis: over(s.basis, b.basis)
+        width: over(s.width, b.width)
+        height: over(s.height, b.height)
+        width_pct: over(s.width_pct, b.width_pct)
+        height_pct: over(s.height_pct, b.height_pct)
+        min_width: over(s.min_width, b.min_width)
+        min_height: over(s.min_height, b.min_height)
+        max_width: over(s.max_width, b.max_width)
+        max_height: over(s.max_height, b.max_height)
+        aspect: over(s.aspect, b.aspect)
+        gap: over(s.gap, b.gap)
+        row_gap: over(s.row_gap, b.row_gap)
+        column_gap: over(s.column_gap, b.column_gap)
+        padding: over(s.padding, b.padding)
+        padding_x: over(s.padding_x, b.padding_x)
+        padding_y: over(s.padding_y, b.padding_y)
+        padding_top: over(s.padding_top, b.padding_top)
+        padding_right: over(s.padding_right, b.padding_right)
+        padding_bottom: over(s.padding_bottom, b.padding_bottom)
+        padding_left: over(s.padding_left, b.padding_left)
+        padding_start: over(s.padding_start, b.padding_start)
+        padding_end: over(s.padding_end, b.padding_end)
+        margin: over(s.margin, b.margin)
+        margin_x: over(s.margin_x, b.margin_x)
+        margin_y: over(s.margin_y, b.margin_y)
+        margin_top: over(s.margin_top, b.margin_top)
+        margin_right: over(s.margin_right, b.margin_right)
+        margin_bottom: over(s.margin_bottom, b.margin_bottom)
+        margin_left: over(s.margin_left, b.margin_left)
+        margin_start: over(s.margin_start, b.margin_start)
+        margin_end: over(s.margin_end, b.margin_end)
+        top: over(s.top, b.top)
+        right: over(s.right, b.right)
+        bottom: over(s.bottom, b.bottom)
+        left: over(s.left, b.left)
+        z: over(s.z, b.z)
+        opacity: over(s.opacity, b.opacity)
+        radius: over(s.radius, b.radius)
+        radius_top_left: over(s.radius_top_left, b.radius_top_left)
+        radius_top_right: over(s.radius_top_right, b.radius_top_right)
+        radius_bottom_right: over(s.radius_bottom_right, b.radius_bottom_right)
+        radius_bottom_left: over(s.radius_bottom_left, b.radius_bottom_left)
+        border_width: over(s.border_width, b.border_width)
+        border_top: over(s.border_top, b.border_top)
+        border_right: over(s.border_right, b.border_right)
+        border_bottom: over(s.border_bottom, b.border_bottom)
+        border_left: over(s.border_left, b.border_left)
+        move_x: if s.move_x == 0.0 { b.move_x } else { s.move_x }
+        move_y: if s.move_y == 0.0 { b.move_y } else { s.move_y }
+        scale: if s.scale == 1.0 { b.scale } else { s.scale }
+        rotate: if s.rotate == 0.0 { b.rotate } else { s.rotate }
+        shadow_y: if s.shadow_y == 0.0 { b.shadow_y } else { s.shadow_y }
+        shadow_blur: if s.shadow_blur == 0.0 { b.shadow_blur } else { s.shadow_blur }
+        shadow_color: either(s.shadow_color, b.shadow_color)
+        background: either(s.background, b.background)
+        gradient_to: either(s.gradient_to, b.gradient_to)
+        gradient_angle: if s.gradient_angle == 180.0 { b.gradient_angle } else { s.gradient_angle }
+        border_color: either(s.border_color, b.border_color)
+        color: either(s.color, b.color)
+        color_to: either(s.color_to, b.color_to)
+        color_angle: if s.color_angle == 180.0 { b.color_angle } else { s.color_angle }
+        outline: if s.outline == 0.0 { b.outline } else { s.outline }
+        outline_color: either(s.outline_color, b.outline_color)
+        glow: if s.glow == 0.0 { b.glow } else { s.glow }
+        glow_color: either(s.glow_color, b.glow_color)
+        font_size: over(s.font_size, b.font_size)
+        line_height: over(s.line_height, b.line_height)
+        letter_spacing: over(s.letter_spacing, b.letter_spacing)
+        weight: if s.weight == Weight.Auto { b.weight } else { s.weight }
+        font: if s.font == Font.System { b.font } else { s.font }
+        italic: s.italic || b.italic
+        line: if s.line == Line.None { b.line } else { s.line }
+        tabular: s.tabular || b.tabular
+        text_align: if s.text_align == TextAlign.Auto { b.text_align } else { s.text_align }
+        dir: if s.dir == Dir.Auto { b.dir } else { s.dir }
+        wrap: s.wrap || b.wrap
+        align: if s.align == Align.Auto { b.align } else { s.align }
+        align_self: if s.align_self == Align.Auto { b.align_self } else { s.align_self }
+        justify: if s.justify == Justify.Auto { b.justify } else { s.justify }
+        position: if s.position == Position.Relative { b.position } else { s.position }
+        overflow: if s.overflow == Overflow.Visible { b.overflow } else { s.overflow }
+        hidden: s.hidden || b.hidden
+        press_opacity: over(s.press_opacity, b.press_opacity)
+        press_scale: over(s.press_scale, b.press_scale)
+        press_background: either(s.press_background, b.press_background)
+        ..s
+    }
+}
+
+priv fn over(a: f32, b: f32) -> f32 { if a == UNSET { b } else { a } }
+
+/// How much a button stands out.
+@derive(Copy, Eq)
+pub enum Tone { Main, Soft, Plain, Danger }
+
+/// A button in the look of the theme, at least 44 points high. There should be one `.Main` on a page. `s` changes what you like, such as `flex` or `margin`.
+pub fn View.push_button<Msg>(mut v: View<Msg>, key: str, label: str, how: Tone, move msg: Msg, s: Style) {
+    let c = v.colors()
+    let (back, ink) = match how {
+        .Main => (c.accent, c.on_accent)
+        .Soft => (c.fill, c.ink)
+        .Plain => (CLEAR, c.accent)
+        .Danger => (c.danger, c.danger.readable())
+    }
+    let (align, justify): (Align, Justify) = (.Center, .Center)
+    v.button(key, label, move msg, s.upon(Style {
+        min_height: 48.0, padding_x: v.gap(.Medium), padding_y: 12.0, radius: v.corner(.Medium), background: back, align, justify
+        press_opacity: 0.6, ..Style { color: ink, font_size: 17.0, weight: .Semibold, text_align: .Center, font: v.suit.font }
+    }))
+}

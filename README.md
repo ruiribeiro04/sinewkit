@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="#status-and-origins"><img src="assets/badges/stage.svg" alt="stage Alpha"></a>
-  <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="assets/badges/blood.svg" alt="Blood 0.0.25"></a>
+  <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img src="assets/badges/blood.svg" alt="Blood 0.0.26"></a>
   <a href="#build-for-a-phone"><img src="assets/badges/android.svg" alt="Android ARM64"></a>
   <a href="https://ruiribeiro04.github.io/sinewkit/components.html"><img src="assets/badges/preview.svg" alt="preview Wasm"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" alt="license MIT"></a>
@@ -83,13 +83,15 @@ Pass a slot and pointer coordinates in −1…1 and a spread in 0…1. With redu
 
 Use [Palette, panel and choice](sinewkit/collection.blood) for themed selections. The [view test](sinewkit/collection_tests.blood) shows how a tap updates the selected face.
 
+Try the [review card](https://ruiribeiro04.github.io/sinewkit/components.html#review) with a selectable chip, progress bar, ring and custom hue. See [UPSTREAM](UPSTREAM) for the subset integrated from Bone Native.
+
 Browse the [API index](https://ruiribeiro04.github.io/sinewkit/components.html#index) by family or collection. To regenerate it, run `python3 tools/catalog.py /path/to/blood-native` from a full clone. Both repositories need the snapshot commits pinned in the script.
 
 
 <details>
 <summary>Build the browser previews locally</summary>
 
-To rebuild locally, install Blood 0.0.25, Clang and wasm-ld on PATH. Use Node.js 20+ for the smoke test.
+To rebuild locally, install Blood 0.0.26, Clang and wasm-ld on PATH. Use Node.js 20+ for the smoke test.
 
 ```sh
 bash tools/web.sh
@@ -166,7 +168,7 @@ The [native renderer](sinewkit/study.blood) takes four labels and four messages.
 
 ## Quick start
 
-Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), Clang, Python 3.10+ and Bash. The host checks need no phone.
+Use [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Clang, Python 3.10+ and Bash. The host checks need no phone.
 
 ```sh
 git clone https://github.com/ruiribeiro04/sinewkit.git

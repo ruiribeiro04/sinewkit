@@ -1,0 +1,128 @@
+/// Icons by name, all in one style: lines two points thick with round ends, on a field of 24 by 24. They were drawn for Bone Native.
+///
+///     v.icon("delete", bone.ICON_TRASH, 24.0, c.ink)
+///
+/// Each is a text of its own, so an app has only those in it that it names. They go wherever a drawing in lines goes, such as `MenuItem.icon`,
+/// or `BarButton { icon: bone.ICON_PLUS, lines: true }`.
+namespace bone
+
+/// An icon, `size` points wide and high. A screen reader passes over it, so whatever can be pressed needs `v.label`.
+pub fn View.icon<Msg>(mut v: View<Msg>, key: str, path: str, size: f32, ink: Color) { v.small_icon(key, path, size, if ink.argb == 0 { v.ink() } else { ink }, true) }
+
+/// A button that is only an icon, 44 points wide and high. `label` is what a screen reader says.
+pub fn View.icon_button<Msg>(mut v: View<Msg>, key: str, path: str, label: str, move msg: Msg, s: Style) {
+    let all = s.upon(Style { width: TOUCH, height: TOUCH, radius: TOUCH / 2.0, press_opacity: 0.5, align: .Center, justify: .Center })
+    let _ = v.begin(key, V_VIEW, Style { color: CLEAR, font_size: UNSET, ..all })
+    v.on_press(move msg)
+    v.label(label)
+    let ink = if s.color.argb != 0 { s.color } else { v.colors().ink }
+    v.icon("~icon", path, if s.font_size == UNSET { 24.0 } else { s.font_size }, ink)
+    v.close()
+}
+
+// Arrows and signs.
+
+pub const ICON_BACK: str = "M20 12H4M10.5 5.5L4 12l6.5 6.5"
+pub const ICON_FORWARD: str = "M4 12h16M13.5 5.5L20 12l-6.5 6.5"
+pub const ICON_UP: str = "M12 20V4M5.5 10.5L12 4l6.5 6.5"
+pub const ICON_DOWN: str = "M12 4v16M5.5 13.5L12 20l6.5-6.5"
+pub const ICON_CHEVRON_LEFT: str = "M14.5 5L8 12l6.5 7"
+pub const ICON_CHEVRON_RIGHT: str = "M9.5 5L16 12l-6.5 7"
+pub const ICON_CHEVRON_UP: str = "M5 14.5L12 8l7 6.5"
+pub const ICON_CHEVRON_DOWN: str = "M5 9.5L12 16l7-6.5"
+pub const ICON_PLUS: str = "M12 4.5v15M4.5 12h15"
+pub const ICON_MINUS: str = "M4.5 12h15"
+pub const ICON_CLOSE: str = "M5.5 5.5l13 13M18.5 5.5l-13 13"
+pub const ICON_CHECK: str = "M4.5 12.5L10 18L20 6.5"
+pub const ICON_MORE: str = "M5 11.3a0.7 0.7 0 1 0 0 1.4a0.7 0.7 0 1 0 0 -1.4zM12 11.3a0.7 0.7 0 1 0 0 1.4a0.7 0.7 0 1 0 0 -1.4zM19 11.3a0.7 0.7 0 1 0 0 1.4a0.7 0.7 0 1 0 0 -1.4z"
+pub const ICON_MORE_UPRIGHT: str = "M12 4.3a0.7 0.7 0 1 0 0 1.4a0.7 0.7 0 1 0 0 -1.4zM12 11.3a0.7 0.7 0 1 0 0 1.4a0.7 0.7 0 1 0 0 -1.4zM12 18.3a0.7 0.7 0 1 0 0 1.4a0.7 0.7 0 1 0 0 -1.4z"
+pub const ICON_MENU: str = "M4 6.5h16M4 12h16M4 17.5h16"
+pub const ICON_REFRESH: str = "M19.5 5v5h-5M19 10A7.7 7.7 0 1 0 19.7 13.5"
+pub const ICON_UNDO: str = "M8.5 5L4 9.5L8.5 14M4 9.5h10.5a5 5 0 0 1 0 10H9"
+pub const ICON_REDO: str = "M15.5 5L20 9.5L15.5 14M20 9.5H9.5a5 5 0 0 0 0 10H15"
+pub const ICON_SWAP: str = "M4 8.5h15M15 4.5l4 4l-4 4M20 15.5H5M9 11.5l-4 4l4 4"
+pub const ICON_EXPAND: str = "M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5"
+pub const ICON_EXTERNAL: str = "M13.5 4H20v6.5M20 4l-9 9M17.5 14v4a2 2 0 0 1 -2 2H6a2 2 0 0 1 -2 -2V8.5a2 2 0 0 1 2 -2h4"
+
+// What one does.
+
+pub const ICON_SEARCH: str = "M10.5 4.0a6.5 6.5 0 1 0 0 13.0a6.5 6.5 0 1 0 0 -13.0zM15.3 15.3L20.5 20.5"
+pub const ICON_PENCIL: str = "M4 20l1-4.5L16 4.5a1.9 1.9 0 0 1 2.7 0l0.8 0.8a1.9 1.9 0 0 1 0 2.7L8.5 19zM13.5 7L17 10.5"
+pub const ICON_TRASH: str = "M4 6.5h16M9 6.5V4h6v2.5M6 6.5l0.9 11.7a2 2 0 0 0 2 1.8h6.2a2 2 0 0 0 2 -1.8L18 6.5M10 11v5M14 11v5"
+pub const ICON_SHARE: str = "M12 15V3.5M7.5 8L12 3.5L16.5 8M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"
+pub const ICON_COPY: str = "M11.5 9h6.0a2.5 2.5 0 0 1 2.5 2.5v6.0a2.5 2.5 0 0 1 -2.5 2.5h-6.0a2.5 2.5 0 0 1 -2.5 -2.5v-6.0a2.5 2.5 0 0 1 2.5 -2.5zM5.5 15A1.5 1.5 0 0 1 4 13.5V6.5A2.5 2.5 0 0 1 6.5 4H13.5A1.5 1.5 0 0 1 15 5.5"
+pub const ICON_DOWNLOAD: str = "M12 4v11M7.5 10.5L12 15l4.5-4.5M4.5 19.5h15"
+pub const ICON_UPLOAD: str = "M12 15V4M7.5 8.5L12 4l4.5 4.5M4.5 19.5h15"
+pub const ICON_SAVE: str = "M7 4h10a1.5 1.5 0 0 1 1.5 1.5V20L12 15.5L5.5 20V5.5A1.5 1.5 0 0 1 7 4z"
+pub const ICON_LINK: str = "M10 14a4.2 4.2 0 0 0 6 0l3-3a4.2 4.2 0 0 0 -6 -6l-1.2 1.2M14 10a4.2 4.2 0 0 0 -6 0l-3 3a4.2 4.2 0 0 0 6 6l1.2 -1.2"
+pub const ICON_SEND: str = "M20.5 3.5L3.5 10l7 3.5L14 20.5zM10.5 13.5L20.5 3.5"
+pub const ICON_REPLY: str = "M9 6L4 11l5 5M4 11h9.5a6.5 6.5 0 0 1 6.5 6.5V19"
+pub const ICON_FILTER: str = "M4 7h16M7 12h10M10 17h4"
+pub const ICON_SORT: str = "M7 4.5v15M3.5 16L7 19.5L10.5 16M17 19.5v-15M13.5 8L17 4.5L20.5 8"
+pub const ICON_SLIDERS: str = "M4 8h7M17 8h3M4 16h3M13 16h7M14 5.5a2.5 2.5 0 1 0 0 5.0a2.5 2.5 0 1 0 0 -5.0zM10 13.5a2.5 2.5 0 1 0 0 5.0a2.5 2.5 0 1 0 0 -5.0z"
+pub const ICON_LOG_OUT: str = "M10 4H6.5A2 2 0 0 0 4.5 6v12a2 2 0 0 0 2 2H10M9.5 12H20M16 8l4 4l-4 4"
+pub const ICON_LOG_IN: str = "M14 4h3.5a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2H14M4 12h10.5M10.5 8l4 4l-4 4"
+pub const ICON_SCAN: str = "M4 8.5V6a2 2 0 0 1 2 -2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1 -2 2h-2.5M8.5 20H6a2 2 0 0 1 -2 -2v-2.5M7.5 12h9"
+pub const ICON_PIN: str = "M9 4h6l-0.8 6L18 14H6l3.8 -4zM12 14v6.5"
+
+// Places and things.
+
+pub const ICON_HOME: str = "M4 11L12 4l8 7M6 9.5V18.5A1.5 1.5 0 0 0 7.5 20h9a1.5 1.5 0 0 0 1.5 -1.5V9.5M10 20v-5.5h4V20"
+pub const ICON_SETTINGS: str = "M10.21 5.34L10.56 2.91L13.44 2.91L13.79 5.34L15.45 6.02L17.41 4.56L19.44 6.59L17.98 8.55L18.66 10.21L21.09 10.56L21.09 13.44L18.66 13.79L17.98 15.45L19.44 17.41L17.41 19.44L15.45 17.98L13.79 18.66L13.44 21.09L10.56 21.09L10.21 18.66L8.55 17.98L6.59 19.44L4.56 17.41L6.02 15.45L5.34 13.79L2.91 13.44L2.91 10.56L5.34 10.21L6.02 8.55L4.56 6.59L6.59 4.56L8.55 6.02zM12 9.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 1 0 0 -5.6z"
+pub const ICON_PERSON: str = "M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0 -8zM4.5 20.5a7.5 7.5 0 0 1 15 0"
+pub const ICON_PEOPLE: str = "M9 5.0a3.5 3.5 0 1 0 0 7.0a3.5 3.5 0 1 0 0 -7.0zM2.5 20a6.5 6.5 0 0 1 13 0M15.5 5.2a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.8"
+pub const ICON_BELL: str = "M6 16.5V10.5a6 6 0 0 1 12 0V16.5L19.5 18h-15zM10 21h4"
+pub const ICON_CALENDAR: str = "M6.5 5.5h11.0a2.5 2.5 0 0 1 2.5 2.5v9.5a2.5 2.5 0 0 1 -2.5 2.5h-11.0a2.5 2.5 0 0 1 -2.5 -2.5v-9.5a2.5 2.5 0 0 1 2.5 -2.5zM4 10.5h16M8.5 3.5v4M15.5 3.5v4"
+pub const ICON_CLOCK: str = "M12 3.5a8.5 8.5 0 1 0 0 17.0a8.5 8.5 0 1 0 0 -17.0zM12 7v5l3.5 2"
+pub const ICON_MAIL: str = "M6.0 5.5h12.0a2.5 2.5 0 0 1 2.5 2.5v8.0a2.5 2.5 0 0 1 -2.5 2.5h-12.0a2.5 2.5 0 0 1 -2.5 -2.5v-8.0a2.5 2.5 0 0 1 2.5 -2.5zM4.5 7.5L12 13l7.5 -5.5"
+pub const ICON_MESSAGE: str = "M6.5 4.5h11A2.5 2.5 0 0 1 20 7v7a2.5 2.5 0 0 1 -2.5 2.5H12L7 20.5V16.5H6.5A2.5 2.5 0 0 1 4 14V7A2.5 2.5 0 0 1 6.5 4.5z"
+pub const ICON_PHONE: str = "M8.5 4H5.5A1.5 1.5 0 0 0 4 5.6A15 15 0 0 0 18.4 20A1.5 1.5 0 0 0 20 18.5V15.5L15.5 13.8L13.5 16A12 12 0 0 1 8 10.5L10.2 8.5z"
+pub const ICON_CAMERA: str = "M8.5 6L10 4h4l1.5 2H18a2.5 2.5 0 0 1 2.5 2.5V17a2.5 2.5 0 0 1 -2.5 2.5H6A2.5 2.5 0 0 1 3.5 17V8.5A2.5 2.5 0 0 1 6 6zM12 9.2a3.5 3.5 0 1 0 0 7.0a3.5 3.5 0 1 0 0 -7.0z"
+pub const ICON_IMAGE: str = "M6.0 4.5h12.0a2.5 2.5 0 0 1 2.5 2.5v10.0a2.5 2.5 0 0 1 -2.5 2.5h-12.0a2.5 2.5 0 0 1 -2.5 -2.5v-10.0a2.5 2.5 0 0 1 2.5 -2.5zM8.7 7.9a1.6 1.6 0 1 0 0 3.2a1.6 1.6 0 1 0 0 -3.2zM4 17.5l5 -4.5l3.5 3l3.5 -3.5l4.5 4"
+pub const ICON_FILE: str = "M7 3.5h6.5L18.5 8.5V18.5a2 2 0 0 1 -2 2H7.5a2 2 0 0 1 -2 -2V5A1.5 1.5 0 0 1 7 3.5zM13.5 3.5V8.5H18.5"
+pub const ICON_FOLDER: str = "M5.5 5H9.5L12 7.5H18.5a2 2 0 0 1 2 2V17a2 2 0 0 1 -2 2H5.5a2 2 0 0 1 -2 -2V7A2 2 0 0 1 5.5 5z"
+pub const ICON_BOOK: str = "M12 6.5C10 5 7 4.5 3.5 4.5V18C7 18 10 18.5 12 20C14 18.5 17 18 20.5 18V4.5C17 4.5 14 5 12 6.5zM12 6.5V20"
+pub const ICON_CART: str = "M3 4h2.5l2 11h10L20 7.5H6.2M9 17.7a1.3 1.3 0 1 0 0 2.6a1.3 1.3 0 1 0 0 -2.6zM16.5 17.7a1.3 1.3 0 1 0 0 2.6a1.3 1.3 0 1 0 0 -2.6z"
+pub const ICON_BAG: str = "M5.5 8h13l1 12.5h-15zM8.5 10.5V7a3.5 3.5 0 0 1 7 0v3.5"
+pub const ICON_CARD: str = "M5.5 5.5h13.0a2.5 2.5 0 0 1 2.5 2.5v8.0a2.5 2.5 0 0 1 -2.5 2.5h-13.0a2.5 2.5 0 0 1 -2.5 -2.5v-8.0a2.5 2.5 0 0 1 2.5 -2.5zM3 10h18M7 15h3"
+pub const ICON_GIFT: str = "M5 11.5V20h14V11.5M3.5 7.5h17v4h-17zM12 7.5V20M12 7.5C8 7.5 7 6.5 7 5.2C7 3 10.5 3 12 7.5C13.5 3 17 3 17 5.2C17 6.5 16 7.5 12 7.5"
+pub const ICON_TAG: str = "M4 4.5A0.5 0.5 0 0 1 4.5 4H12l8 8a1.5 1.5 0 0 1 0 2.1L14.1 20a1.5 1.5 0 0 1 -2.1 0L4 12zM8 8h0.01"
+pub const ICON_MAP: str = "M9 4.5L3.5 6.5V19.5L9 17.5L15 19.5L20.5 17.5V4.5L15 6.5zM9 4.5V17.5M15 6.5V19.5"
+pub const ICON_PLACE: str = "M12 21C8 16.5 5.5 13.3 5.5 10a6.5 6.5 0 0 1 13 0C18.5 13.3 16 16.5 12 21zM12 7.6a2.4 2.4 0 1 0 0 4.8a2.4 2.4 0 1 0 0 -4.8z"
+pub const ICON_GLOBE: str = "M12 3.5a8.5 8.5 0 1 0 0 17.0a8.5 8.5 0 1 0 0 -17.0zM3.5 12h17M12 3.5C7.5 8.5 7.5 15.5 12 20.5M12 3.5C16.5 8.5 16.5 15.5 12 20.5"
+pub const ICON_KEY: str = "M8 11.5a4 4 0 1 0 0 8a4 4 0 1 0 0 -8zM11 12.5L19.5 4M16 7.5l3 3"
+pub const ICON_LOCK: str = "M7.5 10.5h9.0a2.5 2.5 0 0 1 2.5 2.5v5.0a2.5 2.5 0 0 1 -2.5 2.5h-9.0a2.5 2.5 0 0 1 -2.5 -2.5v-5.0a2.5 2.5 0 0 1 2.5 -2.5zM8 10.5V8a4 4 0 0 1 8 0v2.5"
+pub const ICON_UNLOCK: str = "M7.5 10.5h9.0a2.5 2.5 0 0 1 2.5 2.5v5.0a2.5 2.5 0 0 1 -2.5 2.5h-9.0a2.5 2.5 0 0 1 -2.5 -2.5v-5.0a2.5 2.5 0 0 1 2.5 -2.5zM8 10.5V8a4 4 0 0 1 7.7 -1.5"
+pub const ICON_SHIELD: str = "M12 3.5L19 6V11.5C19 16 16 19 12 20.5C8 19 5 16 5 11.5V6z"
+pub const ICON_GRID: str = "M5.5 4h3.5a1.5 1.5 0 0 1 1.5 1.5v3.5a1.5 1.5 0 0 1 -1.5 1.5h-3.5a1.5 1.5 0 0 1 -1.5 -1.5v-3.5a1.5 1.5 0 0 1 1.5 -1.5zM15.0 4h3.5a1.5 1.5 0 0 1 1.5 1.5v3.5a1.5 1.5 0 0 1 -1.5 1.5h-3.5a1.5 1.5 0 0 1 -1.5 -1.5v-3.5a1.5 1.5 0 0 1 1.5 -1.5zM5.5 13.5h3.5a1.5 1.5 0 0 1 1.5 1.5v3.5a1.5 1.5 0 0 1 -1.5 1.5h-3.5a1.5 1.5 0 0 1 -1.5 -1.5v-3.5a1.5 1.5 0 0 1 1.5 -1.5zM15.0 13.5h3.5a1.5 1.5 0 0 1 1.5 1.5v3.5a1.5 1.5 0 0 1 -1.5 1.5h-3.5a1.5 1.5 0 0 1 -1.5 -1.5v-3.5a1.5 1.5 0 0 1 1.5 -1.5z"
+pub const ICON_LIST: str = "M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h0.01M4.5 12h0.01M4.5 17.5h0.01"
+pub const ICON_CHART: str = "M4 4v16h16M8.5 16v-4M12.5 16V8M16.5 16v-6"
+pub const ICON_WALLET: str = "M18 7.5V5.5a1.5 1.5 0 0 0 -1.5 -1.5H6A2 2 0 0 0 4 6V17.5A2.5 2.5 0 0 0 6.5 20H18a2 2 0 0 0 2 -2V9.5a2 2 0 0 0 -2 -2H6M16 13.75h0.01"
+
+// States and media.
+
+pub const ICON_HEART: str = "M12 20C6 15.5 3.5 12.5 3.5 9A4.5 4.5 0 0 1 12 6.8A4.5 4.5 0 0 1 20.5 9C20.5 12.5 18 15.5 12 20z"
+pub const ICON_STAR: str = "M12.0 3.4L14.41 9.28L20.75 9.76L15.9 13.87L17.41 20.04L12.0 16.7L6.59 20.04L8.1 13.87L3.25 9.76L9.59 9.28z"
+pub const ICON_EYE: str = "M2.5 12C5 7.5 8.2 5.5 12 5.5S19 7.5 21.5 12C19 16.5 15.8 18.5 12 18.5S5 16.5 2.5 12zM12 9.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 1 0 0 -5.6z"
+pub const ICON_EYE_OFF: str = "M4 4L20 20M9.5 5.8A9.7 9.7 0 0 1 12 5.5C15.8 5.5 19 7.5 21.5 12A17 17 0 0 1 18.6 15.7M6 7.6A16 16 0 0 0 2.5 12C5 16.5 8.2 18.5 12 18.5A9.4 9.4 0 0 0 15.6 17.8M10 10.2A2.8 2.8 0 0 0 13.9 14"
+pub const ICON_INFO: str = "M12 3.5a8.5 8.5 0 1 0 0 17.0a8.5 8.5 0 1 0 0 -17.0zM12 11.5V16M12 8h0.01"
+pub const ICON_HELP: str = "M12 3.5a8.5 8.5 0 1 0 0 17.0a8.5 8.5 0 1 0 0 -17.0zM9.5 9.7a2.6 2.6 0 0 1 5 0.6c0 1.7 -2.5 2 -2.5 3.7M12 16.8h0.01"
+pub const ICON_WARNING: str = "M12 4L21 19.5H3zM12 10v4.5M12 17h0.01"
+pub const ICON_DONE: str = "M12 3.5a8.5 8.5 0 1 0 0 17.0a8.5 8.5 0 1 0 0 -17.0zM8 12.5L11 15.5L16 9"
+pub const ICON_BLOCKED: str = "M12 3.5a8.5 8.5 0 1 0 0 17.0a8.5 8.5 0 1 0 0 -17.0zM6 6L18 18"
+pub const ICON_PLAY: str = "M7 4.5V19.5L19.5 12z"
+pub const ICON_PAUSE: str = "M8.5 5v14M15.5 5v14"
+pub const ICON_STOP: str = "M7.5 5.5h9a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-9a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2z"
+pub const ICON_NEXT: str = "M5.5 5V19L16 12zM19 5v14"
+pub const ICON_PREVIOUS: str = "M18.5 5V19L8 12zM5 5v14"
+pub const ICON_VOLUME: str = "M4 9.5V14.5H7.5L12 18.5V5.5L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.3a8 8 0 0 1 0 11.4"
+pub const ICON_MUTE: str = "M4 9.5V14.5H7.5L12 18.5V5.5L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"
+pub const ICON_MIC: str = "M12 3.5h0a3 3 0 0 1 3 3v5a3 3 0 0 1 -3 3h-0a3 3 0 0 1 -3 -3v-5a3 3 0 0 1 3 -3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"
+pub const ICON_MUSIC: str = "M7 15.0a2.5 2.5 0 1 0 0 5.0a2.5 2.5 0 1 0 0 -5.0zM16.5 13.0a2.5 2.5 0 1 0 0 5.0a2.5 2.5 0 1 0 0 -5.0zM9.5 17.5V6.5L19 4.5V15.5"
+pub const ICON_SUN: str = "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0 -8zM18.8 12.0L20.8 12.0M16.81 16.81L18.22 18.22M12.0 18.8L12.0 20.8M7.19 16.81L5.78 18.22M5.2 12.0L3.2 12.0M7.19 7.19L5.78 5.78M12.0 5.2L12.0 3.2M16.81 7.19L18.22 5.78"
+pub const ICON_MOON: str = "M19.5 14A8 8 0 1 1 10 4.5A6.5 6.5 0 0 0 19.5 14z"
+pub const ICON_CLOUD: str = "M7.5 18.5a4 4 0 0 1 -0.4 -8A5.5 5.5 0 0 1 17.6 9.6a4.5 4.5 0 0 1 -0.6 8.9z"
+pub const ICON_BOLT: str = "M13 3.5L5 13.5h6L10.5 20.5L19 10H13z"
+pub const ICON_WIFI: str = "M3.5 9.5a12.5 12.5 0 0 1 17 0M6.7 13a8 8 0 0 1 10.6 0M9.8 16.4a3.5 3.5 0 0 1 4.4 0M12 19.5h0.01"
+pub const ICON_BATTERY: str = "M5 8h11.5a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-11.5a2 2 0 0 1 -2 -2v-4a2 2 0 0 1 2 -2zM21 11v2M6.5 11.5v1"
+pub const ICON_FLAG: str = "M5.5 21V4C9 2.5 12 6 18.5 4V13.5C12 15.5 9 12 5.5 13.5"

@@ -5,7 +5,7 @@ SinewKit is an Android-first native UI framework written in Blood. It extends Bo
 ## Before editing
 
 1. Read README.md and docs/architecture.md. Inspect `git status --short` before generating files. Preserve unrelated work.
-2. Use Blood 0.0.25, Clang, Python 3.10+ and Bash. Check `blood --version`. On a fresh machine, tools/get-blood.sh downloads and verifies the pinned release on supported hosts. Use the printed installation path on PATH.
+2. Use Blood 0.0.26, Clang, Python 3.10+ and Bash. Check `blood --version`. On a fresh machine, tools/get-blood.sh downloads and verifies the pinned release on supported hosts. Use the printed installation path on PATH.
 3. For unfamiliar language rules run `blood guide`, `blood guide std` and `blood guide list`. Check the actual signatures in this checkout before changing dependencies or ownership.
 4. Identify the observable behavior, affected host and smallest regression test. Read the neighboring tests and the consumer before adding an API.
 
@@ -80,6 +80,6 @@ Describe the behavior changed, commands run, device and ABI if tested, and any u
 ### WebAssembly previews
 
 The docs site loads docs/media/sinewkit.wasm. Its source is web/web.blood.
-The web package has an isolated workspace created by tools/web.sh. Rebuild after changing web, sinewkit or relevant bone code with Blood 0.0.25, Clang and wasm-ld. Run `node tools/web_test.mjs` against the generated file and commit both source and binary. Do not replace failed Wasm loads with mock behavior.
+The web package has an isolated workspace created by tools/web.sh. Rebuild after changing web, sinewkit or relevant bone code with Blood 0.0.26, Clang and wasm-ld. Run `node tools/web_test.mjs` against the generated file and commit both source and binary. Do not replace failed Wasm loads with mock behavior.
 
 Verify the four deep links, including #motion for existing links. With a mouse, start a drag on the title inside the card and release outside it. Check that the selection is empty and that surrounding code is selectable again. Try touch, keyboard and reduced motion. Keep agent.txt aligned with tools/new.py and the public package APIs.

@@ -209,8 +209,8 @@ test "the condensed font has a name on both phones" {
 test "an off switch can be seen in the dark" {
     let light = Test.open_in<Form, FormMsg>(Form {}, Env { platform: .Android }, draw_look, on_form)
     let dark = Test.open_in<Form, FormMsg>(Form {}, Env { platform: .Android, dark: true }, draw_look, on_form)
-    assert light.prop("wifi", "trackTintColor") == "#${BLACK.fade(0.26).argb}"
-    assert dark.prop("wifi", "trackTintColor") == "#${WHITE.fade(0.3).argb}"
+    assert light.prop("wifi", "trackTintColor") == "#${rgb(0x202124).argb}"
+    assert dark.prop("wifi", "trackTintColor") == "#${WHITE.argb}"
     assert dark.prop("wifi", "trackColorForFalse") == dark.prop("wifi", "trackTintColor")
     dark.flip("wifi", true)
     assert dark.prop("wifi", "trackTintColor") == "#${rgb(0xC4122F).argb}"
@@ -385,4 +385,29 @@ test "a field can ask the keyboard not to learn from it" {
     assert t.prop("private", "noPersonalizedLearning") == "true"
     assert t.prop("private", "secureTextEntry") == "false"
     assert t.prop("normal", "noPersonalizedLearning") == ""
+}
+
+priv fn draw_review(s: Form, mut v: View<FormMsg>) {
+    v.theme(Theme { light: Colors { accent: rgb(0xFF0000) } })
+    v.card("review", Style {}) { mut v =>
+        v.chip("due", Chip { label: "Due only", on: s.wifi }, .Wifi(!s.wifi))
+        v.divider("line", 4.0)
+        v.progress("bar", Progress { value: 0.5 }, Style {})
+        v.progress_ring("ring", 48.0, Progress { value: 0.5 })
+    }
+}
+
+test "a themed review card keeps its chip interactive across redraws" {
+    let t = Test.open<Form, FormMsg>(Form {}, draw_review, on_form)
+    t.tap("review/due")
+    assert t.app.state.wifi
+    t.tap("review/due")
+    assert !t.app.state.wifi
+}
+
+test "progress clamps and saturated colors round trip" {
+    assert percent(-0.2) == "0%"
+    assert percent(0.5) == "50%"
+    assert percent(1.2) == "100%"
+    assert Shade.of(rgb(0x00FF00)).color().argb == rgb(0x00FF00).argb
 }
