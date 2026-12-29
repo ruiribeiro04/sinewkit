@@ -67,7 +67,7 @@ Pass the user's reduced-motion preference as the last argument to keep the origi
 | Android ARM64 | `bash tools/android.sh examples/hello` | Primary target. Requires Android SDK build tools, platform, NDK, JDK and zip. |
 | iOS simulator | `bash tools/iphone.sh sim examples/hello` | Inherited, experimental. Requires macOS and Xcode. Android extensions may lack equivalents. |
 
-For Android set `ANDROID_HOME` and `ANDROID_NDK_HOME`. Install the debug build with `adb install -r build/android/Hello.apk`. Change the example application ID before distributing your own app.
+See the [Android toolchain guide](docs/architecture.md#android-toolchain) for compiler selection and signature verification. For Android set `ANDROID_HOME` and `ANDROID_NDK_HOME`. Install the debug build with `adb install -r build/android/Hello.apk`. Change the example application ID before distributing your own app.
 
 To start a separate project, run `python3 tools/new.py ../my-app --no-run` and then `bash tools/android.sh ../my-app`. The generator stages external sources under `build/app`.
 

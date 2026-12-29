@@ -58,3 +58,20 @@ To track future fixes, add the original repository once using `git remote add up
 - Test offline recovery and interrupted writes before relying on streaming or document persistence.
 - Record device model, OS, SDK, compiler and ABI with results. Verify iOS separately before advertising parity.
 - Review signing and update configuration, generated files, attribution and release notes before tagging.
+
+## Android toolchain
+
+Hello targets API 36 with a minimum of 28. The default script builds arm64-v8a and creates a debug key under build/android when needed. Use a subshell to keep the NDK compiler separate from the host toolchain. On Linux x86-64 with Android SDK Platform 36, Build Tools 36.0.0, NDK r28c and Java 21 installed, set ANDROID_HOME and ANDROID_NDK_HOME first.
+
+```sh
+(
+  set -eu
+  unset BLOOD_CC
+  export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+  bash tools/android.sh examples/hello
+  "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose build/android/Hello.apk
+  python3 tools/pages.py build/android/Hello.apk
+)
+```
+
+If the linker cannot locate crtbegin_so.o or libc, check that the NDK sysroot exists and that BLOOD_CC does not force the host compiler. The page check examines native library alignment. Neither it nor signature verification establishes device behavior.
