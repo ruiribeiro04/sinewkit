@@ -1,0 +1,66 @@
+SinewKit starter for a coding agent
+
+Goal
+Build a small, runnable Android app in Blood that demonstrates a counter, switch,
+slider and a card that tilts. Work in the user's project directory. Keep both
+framework and app source available. Never overwrite an existing project.
+
+1. Inspect the environment
+Read the user's project instructions. Locate a clean SinewKit checkout, or run
+  git clone https://github.com/ruiribeiro04/sinewkit.git
+  cd sinewkit
+Read AGENTS.md, README.md, docs/architecture.md and examples/hello/app.blood.
+Record git rev-parse HEAD. Check blood --version, clang --version and python3 --version.
+Use Blood 0.0.25, Bash, Clang and Python 3.10 or later. For supported hosts,
+inspect tools/get-blood.sh before using it. It verifies the compiler archive.
+Keep any installed toolchain intact and add the pinned compiler to this shell's PATH.
+Avoid privileged changes. Use blood guide and blood guide std for language details.
+
+2. Establish the baseline
+From the framework root in a clean checkout run
+  bash tools/check.sh
+  python3 tools/new.py ../sinew-demo --name "Sinew Demo" --id org.example.sinewdemo --no-run
+If that folder exists, choose another unused sibling and adapt all paths.
+Edit the sibling app directly. The generator replaces build/app when selecting
+external apps. Do not edit that generated copy.
+
+3. Build the app
+Keep Hello's namespace app, State, Msg, on, draw, pose and Sound hooks.
+Keep its bone dependency. Add this sibling dependency inside the deps array
+of the new app's package.blood, using the actual relative path if different.
+  Dep { name: "sinewkit", source: .Path { path: "../sinewkit/sinewkit" }, allow_ffi: true }
+Use the formatting above so tools/names.py rewrites the staged path.
+Read web/web.blood for the actual control signatures. Port the draw and on
+patterns only. The WebAssembly exports and bone.Test belong outside the phone UI.
+
+Make one compact screen with a count, Add and Reset actions, a motion switch,
+a slider and a card. Give the views stable paths. Map slider values from 0..1
+into -1..1. Call sinewkit.tilt(bone.Pose {}, x, 0.0, 20.0, reduced), then apply
+the pose using Style.posed. Respect v.env.reduce_motion and the user's switch.
+Keep structural changes in draw. Only use the frame callback when the same
+state produces the same result on the next full draw. Use readable contrast,
+labels, adequate hit targets and light and dark colors. No cloud services,
+credentials, OTA, signing secrets or extra permissions are needed.
+
+4. Verify
+Adapt app_tests.blood to the real view paths. Use bone.Test.open, tap, flip
+and slide as in the repository. Test two additions, reset, both ends of the
+slider and the reduced-motion resting pose. From the framework root run
+  python3 tools/names.py ../sinew-demo
+  blood pkg lock
+  blood check
+  blood test build/app
+For Android, follow the compiler setup in docs/architecture.md, then run
+  bash tools/android.sh ../sinew-demo
+Verify the APK with apksigner and tools/pages.py. Install only on a device
+the user has authorized. If the SDK is missing, finish the host checks and
+name the missing tools. Do not claim a device test based on a build.
+
+5. Leave a clean workspace
+Restore the example after testing in the dedicated framework checkout
+  python3 tools/names.py examples/hello
+  blood pkg lock
+  git status --short
+Keep unrelated user edits. Return the app path, launch commands, test results,
+APK path if built and anything unverified. Do not push, publish or sign for
+production unless the user separately requests it.

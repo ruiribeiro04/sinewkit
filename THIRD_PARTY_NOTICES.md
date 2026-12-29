@@ -59,3 +59,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Website typography
+
+The site uses [Open Mono](https://github.com/anomalyco/openmono) and [Anton](https://github.com/googlefonts/AntonFont), served locally from the Latin web fonts distributed on [blood-lang.org](https://blood-lang.org/). Their SIL Open Font License texts are included in [OpenMono-OFL.txt](docs/media/OpenMono-OFL.txt) and [Anton-OFL.txt](docs/media/Anton-OFL.txt).

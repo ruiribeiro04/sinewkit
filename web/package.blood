@@ -1,0 +1,9 @@
+Package {
+    name: "web"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "bone", source: .Path { path: "../bone" }, allow_ffi: true }
+        Dep { name: "sinewkit", source: .Path { path: "../sinewkit" }, allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["open_ui", "change", "angle", "read_byte"] }
+}

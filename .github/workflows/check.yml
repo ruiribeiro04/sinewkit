@@ -16,4 +16,5 @@ jobs:
           persist-credentials: false
       - run: bash tools/get-blood.sh
       - run: bash tools/check.sh
+      - run: node tools/web_test.mjs
       - run: git diff --exit-code

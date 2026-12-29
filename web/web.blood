@@ -1,0 +1,70 @@
+namespace web
+
+@derive(Copy)
+struct State { count: u32 = 0, dark: bool = false, amount: f32 = 0.5 }
+@derive(Eq)
+enum Msg { Add, Reset, Dark(bool), Amount(f32) }
+
+fn draw(s: State, mut v: bone.View<Msg>) {
+    v.col("panel", bone.Style { gap: 16.0 }) { mut v =>
+        v.text("value", "${s.count}", bone.Style {})
+        v.button("add", "One more", .Add, bone.Style {})
+        v.button("reset", "Reset", .Reset, bone.Style {})
+        v.switch("theme", s.dark, bone.rgb(0xE23022)) { on => .Dark(on) }
+        v.slider("level", s.amount, bone.rgb(0xE23022), bone.Style { width: 240.0 }) { x => .Amount(x) }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: bone.Cmds<Msg>) {
+    match move msg {
+        .Add => { s.count += 1 }
+        .Reset => { s.count = 0 }
+        .Dark(value) => { s.dark = value }
+        .Amount(value) => { s.amount = value }
+    }
+}
+
+struct Held { state: State, labels: str = "" }
+
+@export("open_ui")
+pub fn open_ui() -> u64 {
+    std.hot.box_new<Held>(Held { state: State {} })
+}
+
+@export("change")
+pub fn change(handle: u64, event: u32, value: f32) -> f32 {
+    std.hot.with_box_mut<Held, f32>(handle) { mut h =>
+        let ui = bone.Test.open<State, Msg>(h.state, draw, on)
+        if event == 1 { ui.tap("panel/add") }
+        if event == 2 { ui.tap("panel/reset") }
+        if event == 3 { ui.flip("panel/theme", value > 0.5) }
+        if event == 4 { ui.slide("panel/level", value) }
+        h.state = ui.app.state
+        if event <= 2 {
+            let count = ui.text("panel/value")
+            let add = ui.text("panel/add")
+            let reset = ui.text("panel/reset")
+            h.labels = "$count|$add|$reset"
+        }
+        if event == 3 || event == 5 {
+            if h.state.dark { 1.0 } else { 0.0 }
+        } else if event == 4 || event == 6 { h.state.amount }
+        else { h.state.count.to_f32() }
+    }
+}
+
+@export("angle")
+pub fn angle(x: f32, y: f32, reduced: u32, axis: u32) -> f32 {
+    let pose = sinewkit.tilt(bone.Pose {}, x, y, 20.0, reduced != 0)
+    if axis == 0 { pose.rotate_x } else { pose.rotate_y }
+}
+
+/// UTF-8 bytes from the framework mirror, after drawing the counter.
+fn at(bytes: [u8], i: u64) -> u32 {
+    if i < bytes.len { bytes[i].to_u32() } else { 0 }
+}
+
+@export("read_byte")
+pub fn read_byte(handle: u64, index: u32) -> u32 {
+    std.hot.with_box<Held, u32>(handle) { h => at(h.labels, index.to_u64()) }
+}

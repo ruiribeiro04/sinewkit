@@ -61,7 +61,7 @@ For JNI changes check descriptors, return types, unique method slots and event n
 
 - Keep draw deterministic for a given state and environment. Update state through messages. Keep platform effects in commands or host adapters.
 - A pose targets an existing view path. Use a full draw for structural changes. Check that the next ordinary draw agrees with the frame. Include hidden views, cancelled gestures, stale paths and reduced motion where relevant.
-- Preserve the resting transform and opacity in helpers. Test neutral input, boundary values and overshoot. Keep the web demonstration in sync with the Blood formula.
+- Preserve the resting transform and opacity in helpers. Test neutral input, boundary values and overshoot. Call the compiled helper from the web preview.
 - For streams, exercise cancellation, terminal events and foreground changes. For storage, include a missing file and a failed replacement. Use temporary data and deterministic fixtures.
 - Paint and Light currently have no OTA encoding. Document any protocol change and test compatibility before claiming update support.
 
@@ -76,3 +76,10 @@ Check narrow and desktop viewports, keyboard navigation, pointer drag, reset, re
 Keep runtime work, generated outputs and tests together. Preserve LICENSE, THIRD_PARTY_NOTICES.md and UPSTREAM. Record user-visible changes in CHANGELOG.md. Compare downstream work using the pinned revision in UPSTREAM. Avoid importing upstream release automation or unrelated examples with a fix.
 
 Describe the behavior changed, commands run, device and ABI if tested, and any unverified paths. Report host tests, APK verification and device execution separately. Coordinate release tags, deployment changes and publication with the maintainer.
+
+### WebAssembly previews
+
+The docs site loads docs/media/sinewkit.wasm. Its source is web/web.blood.
+The web package has an isolated workspace created by tools/web.sh. Rebuild after changing web, sinewkit or relevant bone code with Blood 0.0.25, Clang and wasm-ld. Run `node tools/web_test.mjs` against the generated file and commit both source and binary. Do not replace failed Wasm loads with mock behavior.
+
+Verify the four deep links, including #motion for existing links. With a mouse, start a drag on the title inside the card and release outside it. Check that the selection is empty and that surrounding code is selectable again. Try touch, keyboard and reduced motion. Keep agent.txt aligned with tools/new.py and the public package APIs.

@@ -8,7 +8,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-262329?style=flat-square"></a>
 </p>
 
-<p align="center"><a href="https://ruiribeiro04.github.io/sinewkit/">Website &amp; motion lab</a> · <a href="#quick-start">Quick start</a> · <a href="examples/hello/app.blood">Example</a> · <a href="docs/architecture.md">Architecture</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
+<p align="center"><a href="https://ruiribeiro04.github.io/sinewkit/">Website &amp; components</a> · <a href="#quick-start">Quick start</a> · <a href="examples/hello/app.blood">Example</a> · <a href="docs/architecture.md">Architecture</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
 
 # SinewKit
 
@@ -21,7 +21,34 @@ SinewKit is an independent, Android-first extension of [Bone Native](https://git
 <tr><td><strong>Move an existing view</strong><br><a href="bone/pose_tests.blood">Frame and redraw tests</a></td><td><strong>Handle a message</strong><br><a href="examples/hello/app_tests.blood">Counter test</a></td></tr>
 </table>
 
-These loops are illustrations. Open the [standalone HTML studies](docs/motion.html) locally for reduced-motion support. The [static view](assets/still.webp) shows both interactions.
+The GIFs capture the [WebAssembly previews](https://ruiribeiro04.github.io/sinewkit/#components). The [static version](assets/still.webp) shows both controls without motion.
+
+## Start with a coding agent
+
+Paste this into your coding agent from an empty project directory.
+
+```text
+Read https://raw.githubusercontent.com/ruiribeiro04/sinewkit/main/agent.txt
+Set up SinewKit and create a barebones Android app in Blood that shows
+a counter, a switch, a slider and a tilting card. Run the tests and
+build the debug APK if the Android toolchain is available.
+```
+
+[Review the instructions](agent.txt) before running them.
+
+## Components in WebAssembly
+
+Try [Tilt](https://ruiribeiro04.github.io/sinewkit/#motion), [Button](https://ruiribeiro04.github.io/sinewkit/#button), [Switch](https://ruiribeiro04.github.io/sinewkit/#switch) and [Slider](https://ruiribeiro04.github.io/sinewkit/#slider). The [Blood module](web/web.blood) runs the pose math, framework view code and message handlers. The browser supplies the controls and paints the results. Native Android rendering and haptics require a device.
+
+To rebuild locally, install Blood 0.0.25, Clang and wasm-ld on PATH. Use Node.js 20+ for the smoke test.
+
+```sh
+bash tools/web.sh
+node tools/web_test.mjs
+python3 -m http.server 8000 --directory docs
+```
+
+Open [localhost:8000](http://localhost:8000/). The checked-in module is served directly by GitHub Pages.
 
 ## Quick start
 
