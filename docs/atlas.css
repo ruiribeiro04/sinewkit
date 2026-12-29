@@ -119,3 +119,8 @@ body{isolation:isolate}
 .hero{padding-top:16px}
 }
 html{background:var(--ink)}
+
+/* Key out the scan's black paper before tinting the engraving. */
+.key{position:absolute;width:0;height:0}
+.hero .art img{filter:url(#cutout) contrast(1.09)}
+.hero .art:after{display:none}

@@ -1,9 +1,7 @@
 <p align="center">
   <a href="https://ruiribeiro04.github.io/sinewkit/"><picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/thread.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/ivory.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="assets/thread.gif">
-    <img width="100%" src="assets/ivory.gif" alt="SinewKit — Native UI for Blood">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/etch.webp">
+    <img width="100%" src="assets/etch.gif" alt="SinewKit — Native UI for Blood">
   </picture></a>
 </p>
 
