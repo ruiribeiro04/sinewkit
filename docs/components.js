@@ -123,11 +123,12 @@ function select(scroll) {
 }
 async function load() {
   try {
-    const response = await fetch('media/sinewkit.wasm?v=2')
+    const response = await fetch('media/sinewkit.wasm?v=3')
     if (!response.ok) throw Error('HTTP '+response.status)
     const {instance} = await WebAssembly.instantiate(await response.arrayBuffer(),{})
     wasm = instance.exports
     handle = wasm.open_ui()
+    mountStudies(wasm)
     el('preview').hidden = false
     select(true)
     el('status').textContent = 'Blood / WebAssembly'
@@ -208,7 +209,7 @@ function renderIndex() {
     const source = node('a',path+' ↗')
     source.href='https://github.com/ruiribeiro04/sinewkit/blob/main/'+path
     entry.append(source)
-    if (['tilt','fan','flip','inspect','button','switch','slider'].includes(key)) {
+    if (['tilt','fan','flip','inspect','button','switch','slider',...samples.map(item=>item[0])].includes(key)) {
       const demo=node('a','Live study ↑')
       demo.href='#'+(key==='tilt'?'motion':key)
       entry.append(demo)

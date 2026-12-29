@@ -2,6 +2,7 @@
 
 ## Unreleased · 0.1.0-alpha.1
 
+- Add 16 four-slot study controls with native views, shared Blood state transitions, interactive WebAssembly examples and a linked gallery.
 First independent SinewKit preview, based on the [upstream snapshot](UPSTREAM).
 
 - Adapted the Android host to pass the app pose callback to the runtime. Apps now supply a pose function, even when empty.

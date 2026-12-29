@@ -101,6 +101,69 @@ Open [localhost:8000](http://localhost:8000/). The checked-in module is served d
 
 </details>
 
+## Study controls
+
+Try the [16 interactive controls](https://ruiribeiro04.github.io/sinewkit/components.html#library). Select a capture to open that example. The browser uses the same Blood state transitions as the native controls and draws the results in HTML and CSS.
+
+### Recall and practice
+
+<table>
+  <tr>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#cloze"><img width="100%" src="assets/study/cloze.webp" alt="Try Cloze"></a></td>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#hint_ladder"><img width="100%" src="assets/study/hint_ladder.webp" alt="Try Hint ladder"></a></td>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#sequence_lock"><img width="100%" src="assets/study/sequence_lock.webp" alt="Try Sequence lock"></a></td>
+  </tr>
+  <tr>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#recall_grade"><img width="100%" src="assets/study/recall_grade.webp" alt="Try Recall grade"></a></td>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#certainty"><img width="100%" src="assets/study/certainty.webp" alt="Try Certainty"></a></td>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#pair_match"><img width="100%" src="assets/study/pair_match.webp" alt="Try Pair match"></a></td>
+  </tr>
+</table>
+
+### Reading and annotation
+
+<table>
+  <tr>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#passage_span"><img width="100%" src="assets/study/passage_span.webp" alt="Try Passage span"></a></td>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#line_lens"><img width="100%" src="assets/study/line_lens.webp" alt="Try Line lens"></a></td>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#margin_flag"><img width="100%" src="assets/study/margin_flag.webp" alt="Try Margin flag"></a></td>
+  </tr>
+  <tr>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#footnote"><img width="100%" src="assets/study/footnote.webp" alt="Try Footnote"></a></td>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#reading_edge"><img width="100%" src="assets/study/reading_edge.webp" alt="Try Reading edge"></a></td>
+  </tr>
+</table>
+
+### Collections and spatial controls
+
+<table>
+  <tr>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#compare_pair"><img width="100%" src="assets/study/compare_pair.webp" alt="Try Compare pair"></a></td>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#draw_order"><img width="100%" src="assets/study/draw_order.webp" alt="Try Draw order"></a></td>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#opposite"><img width="100%" src="assets/study/opposite.webp" alt="Try Opposite"></a></td>
+  </tr>
+  <tr>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#orientation"><img width="100%" src="assets/study/orientation.webp" alt="Try Orientation"></a></td>
+    <td width="33%"><a href="https://ruiribeiro04.github.io/sinewkit/components.html#layer_peel"><img width="100%" src="assets/study/layer_peel.webp" alt="Try Layer peel"></a></td>
+  </tr>
+</table>
+
+### Wire a control into a Blood app
+
+Keep one `sinewkit.Study {}` per control in your state. Route a zero-based slot index from your message handler to `advance`. The last argument assigns group IDs for Pair Match. Other controls ignore it.
+
+```blood
+// In on, when handling .Pick(i)
+s.study = sinewkit.advance(.Cloze, s.study, i, [1,2,1,2])
+
+// In draw
+sinewkit.study_view(mut v, "phases", .Cloze, s.study,
+    ["New", "Waxing", "Full", "Waning"],
+    .Pick(0), .Pick(1), .Pick(2), .Pick(3), sinewkit.Palette {})
+```
+
+The [native renderer](sinewkit/study.blood) takes four labels and four messages. Use `mask` for selected slots and `value` for the control-specific result. The application owns the content, persistence and any scheduling. The recall intervals are example defaults. See the [host test](sinewkit/collection_tests.blood) for a complete tap and redraw.
+
 ## Quick start
 
 Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), Clang, Python 3.10+ and Bash. The host checks need no phone.

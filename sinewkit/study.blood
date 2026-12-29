@@ -1,0 +1,188 @@
+namespace sinewkit
+
+/// Four slots, low bit first. Keep one value per control in application state.
+@derive(Copy)
+pub struct Study {
+    pub mask: u32 = 0
+    pub value: u32 = 0
+}
+
+fn bit(i: u32) -> u32 { 1 << (i % 4) }
+fn count(m: u32) -> u32 { (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1) }
+fn selection(m: u32) -> Study { Study { mask: m, value: count(m) } }
+
+/// Reveal or cover individual omissions. Value counts visible answers.
+pub fn cloze(s: Study, i: u32) -> Study { selection(s.mask ^ bit(i)) }
+
+/// Unlock one clue at a time in order, never skipping a prerequisite.
+pub fn hint_ladder(s: Study, i: u32) -> Study {
+    if i == s.value { selection(s.mask | bit(i)) } else { s }
+}
+
+/// Accept the next step or restart the sequence on a mistake.
+pub fn sequence_lock(s: Study, i: u32) -> Study {
+    if i == s.value { selection(s.mask | bit(i)) } else { Study {} }
+}
+
+/// Grade a recall attempt. Value is the suggested interval in minutes.
+pub fn recall_grade(i: u32) -> Study {
+    let minutes = if i == 0 { 1 } else if i == 1 { 10 } else if i == 2 { 1440 } else { 4320 }
+    Study { mask: bit(i), value: minutes }
+}
+
+/// Set a cumulative certainty rating. Tap the current rating to clear it.
+pub fn certainty(s: Study, i: u32) -> Study {
+    if s.value == i+1 { Study {} } else { selection(bit(i)*2-1) }
+}
+
+/// Match two slots by group identifier, keeping completed pairs visible.
+pub fn pair_match(s: Study, i: u32, groups: [u32; 4]) -> Study {
+    let b = bit(i)
+    if (s.mask & b) != 0 { return s }
+    if s.value == 0 { return Study { mask: s.mask | b, value: i+1 } }
+    let prev = (s.value - 1) % 4
+    if groups[prev.to_u64()] == groups[(i%4).to_u64()] { Study { mask: s.mask | b } }
+    else { Study { mask: s.mask ^ bit(prev) } }
+}
+
+/// Mark an inclusive passage between two taps. A third tap starts over.
+pub fn passage_span(s: Study, i: u32) -> Study {
+    if s.value == 0 { return Study { mask: bit(i), value: i+1 } }
+    let a = bit(s.value-1)
+    let b = bit(i)
+    Study { mask: if a < b { 2*b-a } else { 2*a-b } }
+}
+
+/// Spotlight one line with its immediate neighbors.
+pub fn line_lens(i: u32) -> Study {
+    let b = bit(i)
+    Study { mask: (b | (b >> 1) | (b << 1)) & 15, value: i+1 }
+}
+
+/// Cycle a margin annotation through note, question and resolved.
+pub fn margin_flag(s: Study, i: u32) -> Study {
+    let phase = if s.mask == bit(i) { (s.value+1)%4 } else { 1 }
+    Study { mask: if phase == 0 { 0 } else { bit(i) }, value: phase }
+}
+
+/// Open one footnote at a time, or close the current one.
+pub fn footnote(s: Study, i: u32) -> Study {
+    if s.mask == bit(i) { Study {} } else { Study { mask: bit(i), value: i+1 } }
+}
+
+/// Move a reading boundary. Value reports unread segments.
+pub fn reading_edge(i: u32) -> Study { Study { mask: bit(i)*2-1, value: 3-i } }
+
+/// Pin at most two objects for side-by-side comparison.
+pub fn compare_pair(s: Study, i: u32) -> Study {
+    let next = selection(s.mask ^ bit(i))
+    if next.value > 2 { s } else { next }
+}
+
+/// Choose three objects and preserve the order as base-five digits 1 to 4.
+pub fn draw_order(s: Study, i: u32) -> Study {
+    if count(s.mask) >= 3 || (s.mask & bit(i)) != 0 { return s }
+    Study { mask: s.mask | bit(i), value: s.value*5+i+1 }
+}
+
+/// Inspect the opposite position across a four-point spread.
+pub fn opposite(i: u32) -> Study { Study { mask: bit(i) | bit(i+2), value: (i+2)%4+1 } }
+
+/// Apply a quarter turn to the selected object. Two bits per slot.
+pub fn orientation(s: Study, i: u32) -> Study {
+    let step = bit(i)*bit(i)
+    let angle = (s.value/step)%4
+    let turns = if angle == 3 { s.value-3*step } else { s.value+step }
+    Study { mask: bit(i), value: turns }
+}
+
+/// Toggle a layer and all higher layers of an exploded stack.
+pub fn layer_peel(s: Study, i: u32) -> Study { selection(s.mask ^ (16-bit(i))) }
+
+
+test "reverse spans and independent rotation" {
+    assert passage_span(passage_span(Study {}, 3), 1).mask == 14
+    assert orientation(orientation(Study {}, 2), 1).value == 20
+    assert pair_match(pair_match(Study {}, 0, [1,2,1,2]), 2, [1,2,1,2]).mask == 5
+}
+
+@derive(Copy, Eq)
+pub enum StudyKind {
+    Cloze, HintLadder, SequenceLock, RecallGrade, Certainty, PairMatch,
+    PassageSpan, LineLens, MarginFlag, Footnote, ReadingEdge, ComparePair,
+    DrawOrder, Opposite, Orientation, LayerPeel
+}
+
+/// Route a zero-based slot to its reducer. Group IDs apply only to matching.
+pub fn advance(kind: StudyKind, s: Study, i: u32, groups: [u32; 4]) -> Study {
+    if i >= 4 { return s }
+    match kind {
+        .Cloze => cloze(s,i)
+        .HintLadder => hint_ladder(s,i)
+        .SequenceLock => sequence_lock(s,i)
+        .RecallGrade => recall_grade(i)
+        .Certainty => certainty(s,i)
+        .PairMatch => pair_match(s,i,groups)
+        .PassageSpan => passage_span(s,i)
+        .LineLens => line_lens(i)
+        .MarginFlag => margin_flag(s,i)
+        .Footnote => footnote(s,i)
+        .ReadingEdge => reading_edge(i)
+        .ComparePair => compare_pair(s,i)
+        .DrawOrder => draw_order(s,i)
+        .Opposite => opposite(i)
+        .Orientation => orientation(s,i)
+        .LayerPeel => layer_peel(s,i)
+    }
+}
+
+fn slot_view<Msg>(mut v: bone.View<Msg>, key: str, kind: StudyKind, s: Study, i: u32, title: str, move msg: Msg, p: Palette) {
+    let selected = (s.mask & bit(i)) != 0
+    let pos = i.to_f32()
+    let x = if kind == .HintLadder { pos*8.0 } else if kind == .LayerPeel && selected { 14.0 } else { 0.0 }
+    let angle = if kind == .Orientation { ((s.value / (bit(i)*bit(i)))%4).to_f32()*90.0 } else { 0.0 }
+    let h = if kind == .Certainty { 52.0+pos*20.0 } else { 52.0 }
+    let alpha = if kind == .LineLens && s.mask != 0 && !selected { 0.55 } else { 1.0 }
+    let bg = if selected { p.accent } else { p.surface }
+    let fg = if selected { p.contrast } else { p.ink }
+    let n = i+1
+    let caption = if kind == .Cloze && !selected { "Blank $n" }
+        else if kind == .HintLadder && !selected { "Clue $n" }
+        else if kind == .ReadingEdge && selected { "✓ $title" }
+        else if kind == .MarginFlag && selected && s.value == 1 { "Note · $title" }
+        else if kind == .MarginFlag && selected && s.value == 2 { "? $title" }
+        else if kind == .MarginFlag && selected { "Resolved · $title" }
+        else { title }
+    let _ = v.begin(key, bone.V_VIEW, bone.Style {
+        height: h, flex: 1.0, move_x: x, opacity: alpha, background: bone.rgb(bg),
+        radius: if kind == .PairMatch { 26.0 } else { p.radius }, align: .Center, justify: .Center
+    })
+    defer v.close()
+    if !v.skips() {
+        v.role(.Button)
+        v.label(caption)
+        v.selected(selected)
+        v.on_press(move msg)
+        v.text("label",caption,bone.Style { color: bone.rgb(fg), rotate: angle, font_size: 16.0 })
+    }
+}
+
+/// Four accessible actions. Supply distinct application messages in slot order.
+pub fn study_view<Msg>(mut v: bone.View<Msg>, key: str, kind: StudyKind, s: Study, titles: [str; 4], move a: Msg, move b: Msg, move c: Msg, move d: Msg, p: Palette) {
+    let grid = kind == .Cloze || kind == .SequenceLock || kind == .RecallGrade || kind == .PairMatch || kind == .ComparePair || kind == .Orientation || kind == .Footnote
+    let strip = kind == .Certainty || kind == .DrawOrder || kind == .PassageSpan
+    let line = bone.Style { dir: .Row, gap: 6.0 }
+    let _ = v.begin(key, bone.V_VIEW, if strip { line } else { panel(p) })
+    defer v.close()
+    if v.skips() { return }
+    if grid { let _ = v.begin("top", bone.V_VIEW, line) }
+    slot_view(mut v,"a",kind,s,0,titles[0],move a,p)
+    slot_view(mut v,"b",kind,s,1,titles[1],move b,p)
+    if grid {
+        v.close()
+        let _ = v.begin("bottom", bone.V_VIEW, line)
+    }
+    slot_view(mut v,"c",kind,s,2,titles[2],move c,p)
+    slot_view(mut v,"d",kind,s,3,titles[3],move d,p)
+    if grid { v.close() }
+}

@@ -12,8 +12,10 @@
 <link rel="preload" href="media/mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css">
 <script src="look.js"></script>
-<script defer src="catalog.js"></script>
-<script defer src="components.js"></script>
+<script defer src="catalog.js?v=3"></script>
+<link rel="stylesheet" href="study.css">
+<script defer src="study.js"></script>
+<script defer src="components.js?v=3"></script>
 <link rel="stylesheet" href="atlas.css">
 <script defer src="atlas.js"></script>
 </head>
@@ -26,7 +28,7 @@
 </nav></header>
 <main id="main">
 <section id="components">
-<div class="title"><small>01 / PLAYGROUND　 <a href="#index">API index ↓</a></small><span id="status" role="status">Loading WebAssembly…</span></div>
+<div class="title"><small>01 / PLAYGROUND　 <a href="#library">Study controls ↓</a>　 <a href="#index">API index ↓</a></small><span id="status" role="status">Loading WebAssembly…</span></div>
 <h1>Components</h1><noscript>These previews need JavaScript and WebAssembly. The setup instructions work without them.</noscript>
 <div class="bench"><div class="tabs" aria-label="Components"><a href="#motion">Tilt</a><a href="#fan">Fan</a><a href="#flip">Flip</a><a href="#inspect">Inspect</a><a href="#button">Button</a><a href="#switch">Switch</a><a href="#slider">Slider</a></div>
 <div id="preview" hidden>
@@ -47,6 +49,7 @@
 </div>
 </div><details><summary>What runs in WebAssembly?</summary><p>The compiled <a href="https://github.com/ruiribeiro04/sinewkit/blob/main/web/web.blood">Blood module</a> runs SinewKit’s pose and face helpers and the Bone view and message code. It feeds taps, flips and slider events through the framework’s test host. HTML and CSS display the returned values and labels. For Android rendering, haptics and touch behavior, run the native app.</p></details>
 </section>
+<section id="library"><h2>Study controls</h2><p>Choose a group or try all 16. Each example keeps its own state until you reset it or reload.</p><div id="families" class="tabs"></div><div id="samples"></div></section>
 <section id="index">
 <small>02 / FIELD GUIDE</small>
 <h2>API index</h2>

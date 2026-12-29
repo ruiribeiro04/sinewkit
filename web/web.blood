@@ -85,3 +85,17 @@ pub fn sample(kind: u32, x: f32, y: f32, reduced: u32, channel: u32) -> f32 {
     if channel == 6 { return p.light.y }
     if sinewkit.flip(x, calm).back { 1.0 } else { 0.0 }
 }
+
+/// Low four bits hold selection. Upper bits hold the control-specific value.
+@export("study_step")
+pub fn study_step(kind: u32, state: u32, i: u32) -> u32 {
+    if kind >= 16 || i >= 4 { return state }
+    let s = sinewkit.Study { mask: state & 15, value: state >> 4 }
+    let kinds: [sinewkit.StudyKind; 16] = [
+        .Cloze,.HintLadder,.SequenceLock,.RecallGrade,.Certainty,.PairMatch,
+        .PassageSpan,.LineLens,.MarginFlag,.Footnote,.ReadingEdge,.ComparePair,
+        .DrawOrder,.Opposite,.Orientation,.LayerPeel
+    ]
+    let next = sinewkit.advance(kinds[kind.to_u64()],s,i,[1,2,1,2])
+    (next.value << 4) | next.mask
+}

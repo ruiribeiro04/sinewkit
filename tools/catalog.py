@@ -26,13 +26,14 @@ for folder in ('sinewkit','bone'):
     for path in sorted(Path(folder).glob('*.blood')):
         lines = path.read_text().splitlines()
         for i,line in enumerate(lines):
-            m = re.match(pattern if folder=='bone' else r'^pub (?:fn|struct) (\w+)',line)
+            m = re.match(pattern if folder=='bone' else r'^pub (?:fn|struct|enum) (\w+)',line)
             if not m: continue
             key = m[1]
             origin = 'SinewKit'
             if folder=='bone' and key in fork:
                 origin = 'Blood Native' if key in original else 'Bone Native'
             family = next((g for g,names in groups.items() if path.stem in names.split()),'Runtime')
+            if path.stem=='study': family='Study controls'
             if path.stem=='collection':
                 family = 'Motion' if key in ('Face','flip','fan','inspect') else 'Composition'
             if key in ('button','on_press','pressable','on_long_press'): family='Input'

@@ -23,3 +23,16 @@ test "a themed choice dispatches and swaps the visible face" {
     t.tap("print/face")
     assert t.text("print/face/label") == "Reverse"
 }
+
+fn study_draw(s: DemoState, mut v: bone.View<DemoMsg>) {
+    let model = if s.reverse { cloze(Study {}, 0) } else { Study {} }
+    let first = "Orbit"
+    study_view(mut v, "terms", .Cloze, model, [first,"Axis","Tilt","Spin"], .Turn,.Turn,.Turn,.Turn, Palette {})
+}
+
+test "a native study slot selects and reveals its answer" {
+    let t = bone.Test.open<DemoState, DemoMsg>(DemoState {}, study_draw, demo_on)
+    assert t.text("terms/top/a/label") == "Blank 1"
+    t.tap("terms/top/a")
+    assert t.text("terms/top/a/label") == "Orbit"
+}

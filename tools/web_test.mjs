@@ -33,3 +33,14 @@ assert.equal(w.sample(0,1,1,1,2),0)
 assert.equal(w.sample(1,.51,0,0,7),1)
 assert.equal(w.sample(1,.49,0,0,7),0)
 assert.equal(w.sample(2,-1,1,0,6),1)
+
+function study(kind,indices){
+  return indices.reduce((s,i)=>w.study_step(kind,s,i),0)
+}
+const cases=[
+  [[0,2,0],20],[[2,0,1],35],[[0,2],0],[[2],1440*16+4],
+  [[2,2],0],[[0,2,1,3],15],[[3,1],14],[[1],39],
+  [[1,1],34],[[3,3],0],[[1],35],[[0,2,3],37],
+  [[1,0,2,3],58*16+7],[[0],53],[[2,2,2,2],4],[[2],44]
+]
+cases.forEach(([events,expected],kind)=>assert.equal(study(kind,events),expected,'study '+kind))
