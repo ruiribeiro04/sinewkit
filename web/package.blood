@@ -5,5 +5,5 @@ Package {
         Dep { name: "bone", source: .Path { path: "../bone" }, allow_ffi: true }
         Dep { name: "sinewkit", source: .Path { path: "../sinewkit" }, allow_ffi: true }
     ]
-    ffi: Ffi { symbols: ["open_ui", "change", "angle", "read_byte", "sample", "study_step", "swatch"] }
+    ffi: Ffi { symbols: ["open_ui", "change", "angle", "read_byte", "sample", "study_step", "swatch", "fixture"] }
 }

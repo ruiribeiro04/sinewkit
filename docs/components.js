@@ -123,13 +123,15 @@ function select(scroll) {
 }
 async function load() {
   try {
-    const response = await fetch('media/sinewkit.wasm?v=4')
+    const response = await fetch('media/sinewkit.wasm?v=5')
     if (!response.ok) throw Error('HTTP '+response.status)
     const {instance} = await WebAssembly.instantiate(await response.arrayBuffer(),{})
     wasm = instance.exports
     handle = wasm.open_ui()
     mountStudies(wasm)
     mountReview(wasm)
+    el("liveOnly").disabled=false
+    renderIndex()
     el('preview').hidden = false
     select(true)
     el('status').textContent = 'Blood / WebAssembly'
@@ -206,6 +208,8 @@ function renderIndex() {
     const title = document.createElement('summary')
     title.append(node('b',key),node('span',group),node('span',origin))
     entry.append(title,node('code',signature))
+    if (wasm) attachFixture(entry,key,wasm)
+    if (el("liveOnly").checked && !entry.hasAttribute("data-live")) continue
     if (doc) entry.append(node('p',doc))
     const source = node('a',path+' ↗')
     source.href='https://github.com/ruiribeiro04/sinewkit/blob/main/'+path
@@ -221,6 +225,7 @@ function renderIndex() {
   el('total').textContent=rows.childElementCount+' / '+catalog.length
   if (!rows.childElementCount) rows.append(node('p','No matches. Clear the search or change collection.'))
 }
+el("liveOnly").onchange=renderIndex
 el('query').oninput=el('family').onchange=renderIndex
 renderIndex()
 

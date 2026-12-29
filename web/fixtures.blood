@@ -1,0 +1,98 @@
+namespace web
+
+@derive(Copy)
+struct Demo { kind: u32, level: f32, paint: bone.Shade }
+
+fn scene(d: Demo, mut v: bone.View<Msg>) {
+    let k = d.kind
+    let x = d.level
+    let on = x >= 0.5
+    let n = (x * 20.0).to_u32()
+    let shade = bone.Shade { hue: x, full: 0.66 }
+    let ink = shade.color()
+    let p = sinewkit.Palette { radius: x * 28.0, accent: ink.argb }
+    let s = bone.Style {}
+    let box = bone.Style { background: ink, radius: x * 24.0, padding: 14.0 }
+    let title = "Orbit $n"
+    let path = if on { bone.ICON_HEART } else { bone.ICON_STAR }
+    v.theme(bone.Theme { light: bone.Colors { accent: ink } })
+    if k == 1 { v.col("a", sinewkit.panel(p)) { mut v => sinewkit.choice(mut v,"b","Saved",on,.Add,p) } }
+    if k == 2 { v.icon("a",path,48.0,ink) }
+    if k == 3 { v.icon_button("a",path,"Save",.Add,s) }
+    if k == 4 { v.push_button("a",title,.Main,.Add,s) }
+    if k == 5 { v.fold("a","Field notes",on,.Add,s) { mut v => v.text("b",title,s) } }
+    if k == 6 { v.list_row("a",bone.ListRow { title: title.clone(), note: "Reading list", icon: path.clone(), arrow: true },.Some(.Add),s) }
+    if k == 7 { v.list_row_with("a",bone.ListRow { title: title.clone() },.None,s) { mut v => v.switch("b",on,ink) { b => .Dark(b) } } }
+    if k == 8 { v.progress("a",bone.Progress { value: x },s) }
+    if k == 9 { v.progress_ring("a",88.0,bone.Progress { value: x }) }
+    if k == 10 { v.spinner("a",ink) }
+    if k == 11 { v.color_picker("a",d.paint,bone.ColorLook {},s) { _ => .Add } }
+    if k == 12 { v.field("a",title,bone.Field {},s) { move _ => .Add } }
+    if k == 13 { v.date_picker("a",bone.Day { year: 2026, month: 12, day: n.to_i64()+1 },bone.DateOptions {},s) { _ => .Add } }
+    if k == 14 { v.time_wheel("a",n.to_i64()*60,s) { _ => .Add } }
+    if k == 15 { v.length_wheel("a",n.to_i64()+1,s) { _ => .Add } }
+    if k == 16 { v.segments("a",["Read","Review"],if on { 1 } else { 0 },bone.SegmentLook {},s) { _ => .Add } }
+    if k == 17 { v.tabs("a",if on { 1 } else { 0 },[bone.Tab { label: "Read" },bone.Tab { label: "Review" }],bone.TabLook {}, |_| .Add) { mut v,i => v.text("b","Page $i",s) } }
+    if k == 18 { v.stack("a") { mut v => v.screen("b",bone.Screen { title: "Library" }) { mut v => v.text("c",title,s) } } }
+    if k == 19 { v.grid("a",6,if on { 3 } else { 2 },48.0,6.0,s) { mut v,i => v.text("b","0$i",box) } }
+    if k == 20 { v.list("a",8,44.0,s) { mut v,i => v.text("b","$title / $i",s) } }
+    if k == 21 { v.feed("a",8,44.0,s) { mut v,i => v.text("b","$title / $i",s) } }
+    if k == 22 { v.list_with_header("a",8,44.0,44.0,s, |v| { v.text("head",title,box) }) { mut v,i => v.text("b","Page $i",s) } }
+    if k == 23 { v.scroll("a",s) { mut v => for i in 0..8 { v.text("$i","$title / $i",s) } } }
+    if k == 24 { v.strip("a",s,bone.ScrollOptions {}) { mut v => for i in 0..6 { v.text("$i","$title / $i",box) } } }
+    if k == 25 { v.rich("a",bone.Style { font_size: 18.0+x*12.0 }) { mut v => v.raw("b","Lunar ")
+            v.span("c",title,bone.Style { color: ink, italic: true }) } }
+    if k == 26 { v.lines("a","The moon traces a path through the night sky.",if on { 2 } else { 1 },bone.Style { font_size: 16.0+x*14.0 }) }
+    if k == 27 { v.rtl(on)
+        v.row("a",bone.Style { gap: x*16.0 }) { mut v => v.text("b","01",box)
+            v.space("c",bone.Style { width: x*24.0 })
+            v.text("d","02",box) } }
+    if k == 28 { v.card("a",s) { mut v => v.text("b",title,s)
+        v.divider("c",x*30.0)
+        v.chip("d",bone.Chip { label: "Due only", on: on },.Add) } }
+    if k == 29 { v.image("a","media/hand.webp",.Contain,bone.Style { width: 140.0+100.0*x, height: 120.0 }) }
+    if k == 30 { v.art("a","media/hand.webp","media/hand.webp",.Contain,bone.Style { width: 140.0+100.0*x, height: 120.0 }) }
+    if k >= 31 && k <= 35 {
+        v.svg("a",bone.Svg { width: 120.0,height: 120.0 },s) { mut v =>
+            v.svg_group("g",bone.Shape {}) { mut v =>
+                let shape = bone.Shape { stroke: .Solid(ink), stroke_width: 2.0 }
+                if k == 31 || k == 35 { v.circle("c",60.0,60.0,15.0+x*40.0,shape) }
+                if k == 32 || k == 35 { v.rect("r",10.0,10.0,100.0,100.0,x*40.0,x*40.0,shape) }
+                if k == 33 || k == 35 { v.line("l",0.0,120.0,120.0,x*120.0,shape) }
+                if k == 34 { v.path("p","M10 100 Q60 $n 110 100",shape) }
+            }
+        }
+    }
+    if k == 36 { v.swipe_row("a",bone.Style { height: 48.0 },[bone.RowAction<Msg> { label: "Archive", msg: .Add }],[]) { mut v => v.text("b",title,box) } }
+    if k == 37 { v.sort_list_with("a",4,52.0,s,bone.SortOptions {},|_,_| .Add) { mut v,i =>
+        v.sort_handle("drag",s) { mut v => v.text("b","≡   $title / $i",box) }
+    } }
+    if k == 38 { v.refresh("a",on,ink,.Add) { mut v => v.text("b",title,s) } }
+    if k == 39 { v.col("a",box) { mut v =>
+        v.role(.Button)
+        v.label("Save")
+        v.selected(on)
+        v.on_press(.Add)
+        v.on_long_press(.Reset)
+        v.text("b",if on { "Saved" } else { "Save" },s)
+    } }
+    if k == 40 { v.col("a",bone.Style { background: v.paper(), gap: v.gap(.Medium) }) { mut v =>
+        v.text("b",title,v.inked(v.letters(.Label)))
+        v.space("c",bone.Style { background: v.accent(), height: 32.0, radius: v.corner(.Medium) })
+    } }
+    if k == 41 { v.button("a",title,.Add,s) }
+    if k == 42 { v.switch("a",on,ink) { b => .Dark(b) } }
+    if k == 43 { v.slider("a",x,ink,bone.Style { width: 220.0 }) { b => .Amount(b) } }
+    if k == 44 { v.small_icon("a",path,44.0,ink,true) }
+}
+
+fn ignore(mut _d: Demo, move _m: Msg, mut _c: bone.Cmds<Msg>) {}
+
+@export("fixture")
+pub fn fixture(handle: u64, kind: u32, level: f32) -> u32 {
+    std.hot.with_box_mut<Held,u32>(handle) { mut h =>
+        let t = bone.Test.open<Demo,Msg>(Demo { kind: kind, level: level, paint: bone.Shade { hue: level } },scene,ignore)
+        h.labels = t.web_tree()
+        h.labels.len().to_u32()
+    }
+}

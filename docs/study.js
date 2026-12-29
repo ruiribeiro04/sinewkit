@@ -31,11 +31,20 @@ function mountStudies(w) {
     button.onclick=()=>filter(name)
     filters.append(button)
   }
-  samples.forEach(([id,title,help,data],k)=>{
+  samples.forEach((sample,k)=>host.append(studyCard(w,sample,k)))
+  filter("All")
+  follow()
+  addEventListener("hashchange",follow)
+  function follow(){
+    const target=document.getElementById(location.hash.slice(1))
+    if(target?.parentElement===host){ if(target.hidden)filter("All"); target.scrollIntoView({block:"center"}) }
+  }
+}
+function studyCard(w,[id,title,help,data],k,inline=false){
     const labels=data.split('|')
     const card=document.createElement('article')
     card.dataset.group=familyOf(k)
-    card.id=id
+    if(!inline) card.id=id
     card.innerHTML='<header><a href="#'+id+'">'+title+'</a><button aria-label="Reset '+title+'">Reset</button></header><p>'+help+'</p><div class="slots"></div><output aria-live="polite"></output><a class="method" href="https://github.com/ruiribeiro04/sinewkit/blob/main/'+catalog.find(row=>row[0]===id)[3]+'">sinewkit.'+id+' ↗</a>'
     const slots=card.querySelector('.slots')
     let state=0
@@ -83,16 +92,5 @@ function mountStudies(w) {
     }
     card.querySelector('header button').onclick=()=>render(0)
     render(0)
-    host.append(card)
-  })
-  filter('All')
-  function follow(){
-    const target=document.getElementById(location.hash.slice(1))
-    if(target?.parentElement===host){
-      if(target.hidden)filter('All')
-      target.scrollIntoView({block:'center'})
-    }
-  }
-  addEventListener('hashchange',follow)
-  follow()
+    return card
 }

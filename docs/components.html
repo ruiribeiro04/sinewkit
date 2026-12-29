@@ -12,10 +12,11 @@
 <link rel="preload" href="media/mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css">
 <script src="look.js"></script>
-<script defer src="catalog.js?v=4"></script>
-<link rel="stylesheet" href="study.css?v=4">
-<script defer src="study.js"></script>
-<script defer src="components.js?v=4"></script>
+<script defer src="catalog.js?v=5"></script>
+<link rel="stylesheet" href="study.css?v=5">
+<script defer src="study.js?v=5"></script>
+<script defer src="fixtures.js?v=5"></script>
+<script defer src="components.js?v=5"></script>
 <link rel="stylesheet" href="atlas.css">
 <script defer src="atlas.js"></script>
 </head>
@@ -64,10 +65,11 @@
 <section id="index">
 <small>02 / FIELD GUIDE</small>
 <h2>API index</h2>
-<p>Explore public View methods and SinewKit helpers. Open a row for its signature and implementation.</p>
+<p>Open a ◉ row for a live Blood sample. Related helpers share a scene. The browser draws WASM output using HTML and SVG. Native gestures and system dialogs require a device.</p>
 <details><summary>How are collections assigned?</summary>
 <p>We compare View method names in the <a href="https://github.com/ruiribeiro04/sinewkit/tree/c93cfcf70958a81523ae0fb8c3ce2e07f9abe26f/bone">Bone Native snapshot</a> and <a href="https://github.com/erkamyaman/blood-native/tree/76bf4f8f359edc0e75829ca28a19601ddb602b04/blood/native">Blood Native snapshot</a>. Shared names appear under Blood Native. Selected <a href="https://github.com/tuancookiez-hub/bone-native/tree/a3d16c759ad886d2d6f03130d8024ece270d4628/bone">later ports</a> and names found only in the fork baseline appear under Bone Native. SinewKit covers the local package and additions since that baseline. This comparison cannot establish authorship or identical behavior.</p></details>
 <div class="tabs" id="origins"></div>
+<label><input id="liveOnly" type="checkbox" disabled> Show live examples only</label>
 <div class="filters"><input type="search" id="query" aria-label="Search API" placeholder="Search methods, types, files…"><select id="family" aria-label="API family"><option value="">All families</option></select><output id="total"></output></div>
 <div id="rows"></div></section>
 </main>

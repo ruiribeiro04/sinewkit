@@ -5,6 +5,7 @@ dest=$PWD/docs/media
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp -R bone sinewkit web "$tmp/"
+cp web/mirror.inc "$tmp/bone/web_mirror.blood"
 cd "$tmp"
 echo 'Workspace { members: ["bone", "sinewkit", "web"] }' > workspace.blood
 blood pkg lock

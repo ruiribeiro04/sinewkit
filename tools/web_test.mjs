@@ -51,3 +51,18 @@ assert.equal(w.change(review,7,0),0)
 assert.equal(w.change(review,4,0.75),0.75)
 assert.equal(w.swatch(0) >>> 0,0xffff4747)
 assert.equal(w.swatch(1),w.swatch(0))
+
+const sceneHandle = w.open_ui()
+for(let id=1; id<=44; id++){
+  for(const level of [0,.65,1]){
+    const length=w.fixture(sceneHandle,id,level)
+    const tree=Buffer.from(Array.from({length},(_,i)=>w.read_byte(sceneHandle,i))).toString()
+    assert.ok(tree.startsWith('RNCSafeAreaProvider'), 'missing root '+id)
+    const lines=tree.trimEnd().split('\n')
+    assert.ok(lines.length>=4, 'empty scene '+id)
+    assert.equal(lines.filter(line=>line==='/').length*2,lines.length)
+    if(id===9)assert.ok(tree.includes('RNSVGCircle'))
+    if(id===19)assert.equal(lines.filter(line=>line.startsWith('RawText')).length,6)
+  }
+}
+console.log('44 view trees passed at three sample states')
