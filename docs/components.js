@@ -168,7 +168,7 @@ function study() {
   if (active === 'flip') {
     const t = read('turn'), back = sample(t,0,7)
     el('face').classList.toggle('back',!!back)
-    el('face').textContent = back ? 'II' : 'I'
+    el('face').dataset.face = back ? 'II' : 'I'
     el('face').style.transform = 'perspective(700px) rotateY('+sample(t,0,4)+'deg)'
     show('flip('+t.toFixed(2)+', '+quiet+')',back?'Reverse':'Front','Swap the artwork halfway through the turn to keep the reverse readable.')
   }

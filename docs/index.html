@@ -13,33 +13,37 @@
 <link rel="stylesheet" href="site.css">
 <script src="look.js"></script>
 <script defer src="site.js"></script>
+<link rel="stylesheet" href="atlas.css">
+<script defer src="atlas.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header><nav>
 <a href="index.html" class="brand"><img width="34" height="34" src="media/mark.webp" alt="">SinewKit</a>
-<a href="components.html">Components</a><a href="index.html#guide">Docs</a><a href="https://github.com/ruiribeiro04/sinewkit">GitHub ↗</a>
-<select id="look" aria-label="Site theme"><option value="ink">Ink</option><option value="press">Press</option><option value="night">Velvet</option><option value="grid">Signal</option></select>
+<a href="components.html">Components</a><a class="api" href="components.html#index">API</a><a href="index.html#guide">Docs</a><a href="https://github.com/ruiribeiro04/sinewkit">GitHub ↗</a>
+<label class="picker"><i></i><select id="look" aria-label="Site theme"><option value="ink">Ink</option><option value="press">Press</option><option value="night">Velvet</option><option value="grid">Signal</option></select></label>
 </nav></header>
 <main id="main">
 <section class="hero" id="home">
 <div class="art"><img src="media/hand.webp" alt="An engraved hand draws a fine red thread between finger and thumb" width="1360" height="765" fetchpriority="high" draggable="false"></div>
 <div class="intro">
-<h1>SinewKit</h1>
+<small>ANDROID　 /　 BLOOD 0.0.25　 /　 ALPHA</small><h1>SinewKit</h1>
 <p>Build <mark>native Android interfaces</mark> in&nbsp;<a href="https://blood-lang.org/">Blood</a>.<br>Draw a view once. Move it with a pose.</p>
-<div id="start" class="modes" role="group" aria-label="Setup instructions"><button aria-pressed="true" data-mode="agent">Agent</button><button aria-pressed="false" data-mode="terminal">Terminal</button></div>
+<div class="actions"><a href="components.html">Explore components <span>↗</span></a><a href="#guide">Quick start ↓</a></div>
+</div><div class="seal" aria-hidden="true"></div></section>
+<div class="divider"><span>01　/　Motion studies</span><a href="components.html">All seven studies ↗</a></div>
+<div class="prints"><a href="components.html#fan"><div class="engraving"></div><strong>Fan</strong><span>01 ↗</span></a><a href="components.html#flip"><div class="engraving"></div><strong>Flip</strong><span>02 ↗</span></a><a href="components.html#inspect"><div class="engraving"></div><strong>Inspect</strong><span>03 ↗</span></a></div>
+<section id="guide"><div><small>02　/　QUICK START</small><h2>Build an app</h2><div id="start" class="modes" role="group" aria-label="Setup instructions"><button aria-pressed="true" data-mode="agent">Agent</button><button aria-pressed="false" data-mode="terminal">Terminal</button></div>
 <div class="command"><code id="cmd">Read&nbsp;https://raw.githubusercontent.com/ruiribeiro04/sinewkit/main/agent.txt and set up a minimal SinewKit app that demonstrates its components.</code><button id="copy" aria-live="polite">Copy</button></div>
 <p class="fine"><a href="https://github.com/ruiribeiro04/sinewkit/blob/main/agent.txt">Read instructions</a> · Blood 0.0.25 · Alpha</p>
-</div></section>
-<a class="portal" href="components.html"><div><small>01 — 07 / WEBASSEMBLY</small><h2>Components ↗</h2>Try the controls and browse the API index.</div><div class="deck" aria-hidden="true"><i></i><i></i><i></i></div></a>
-<section id="guide"><h2>Build an app</h2>
+</div><div>
 <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25">Blood 0.0.25</a>, Python 3.10+, Clang and Bash. Start with the host tests, then create an app in a separate folder.</p>
 <pre><code id="shell">git clone https://github.com/ruiribeiro04/sinewkit.git
 cd sinewkit
 bash tools/check.sh
 python3 tools/new.py ../my-app --no-run</code></pre>
 <p>With the Android SDK, NDK and JDK ready, run <code>bash tools/android.sh ../my-app</code>. iOS support is experimental.</p>
-<a href="https://github.com/ruiribeiro04/sinewkit/blob/main/docs/architecture.md">Android build guide ↗</a> · <a href="https://github.com/ruiribeiro04/sinewkit/tree/main/examples/hello">Hello source ↗</a></section>
+<a href="https://github.com/ruiribeiro04/sinewkit/blob/main/docs/architecture.md">Android build guide ↗</a> · <a href="https://github.com/ruiribeiro04/sinewkit/tree/main/examples/hello">Hello source ↗</a></div></section>
 </main>
 <footer><span><a href="https://github.com/ruiribeiro04">Rui Neves</a> · <a href="https://github.com/ruiribeiro04/sinewkit/blob/main/LICENSE">MIT</a></span><span>Based on <a href="https://github.com/tuancookiez-hub/bone-native">Bone Native</a> and <a href="https://github.com/erkamyaman/blood-native">Blood Native</a></span></footer>
 </body></html>
