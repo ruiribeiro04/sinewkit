@@ -11,10 +11,11 @@ nav{height:80px;font-size:14px}
 .hero h1{font-size:min(17vw,270px);margin:18px 0 24px;line-height:1.04}
 :root:not([data-look=ink]) .hero h1{font-size:min(10vw,160px)}
 .intro>p:first-of-type{font:clamp(17px,1.7vw,27px)/1.44 Arial,sans-serif;letter-spacing:-.025em}
-.art{width:63%;top:52%;right:calc((100vw - 100%)/-2 + 9px);z-index:-1}
+.hand-plate{position:absolute;transform:translateY(-50%);pointer-events:none;width:63%;top:52%;right:calc((100vw - 100%)/-2 + 9px);z-index:-1}
 .art img{filter:contrast(1.09)}
 .seal,.dial{position:absolute;pointer-events:none;aspect-ratio:1}
-.seal{width:37%;right:5%;top:50%;transform:translateY(-50%);z-index:-2;color:var(--accent-line)}
+.seal{width:59%;left:52%;top:47%;transform:translate(-50%,-50%);z-index:-1;color:var(--accent-line)}
+.hand-plate .art{position:relative;inset:auto;width:100%;margin:0;transform:none;z-index:auto}
 svg{fill:none;stroke:currentColor;width:100%;display:block}
 .actions,.divider{display:flex;gap:26px;align-items:center}
 .actions a:first-child{display:flex;gap:25px;padding:15px 20px;background:var(--red);color:var(--ink);border-radius:var(--radius);text-decoration:none}
@@ -75,8 +76,7 @@ nav .api,.picker i,.brand img{display:none}
 .brand{font-size:21px}
 .hero{padding:30px 0 36px}
 .intro{width:100%}
-.art{width:88%;top:auto;right:auto;margin:0 -5% -9% 0}
-.seal{width:58%;right:13%;top:20vw}
+.hand-plate{position:relative;transform:none;align-self:end;width:88%;top:auto;right:auto;margin:0 -5% 8px 0}
 .hero h1{font-size:30vw;margin:10px 0}
 :root:not([data-look=ink]) .hero h1{font-size:18vw}
 .intro small,.divider{font-size:10px;letter-spacing:.04em}
@@ -114,8 +114,6 @@ body{isolation:isolate}
 #origins button:after{font-size:18px}
 }
 @media(max-width:720px){
-.seal{top:31vw;width:51%}
-.art{margin-bottom:8px}
 .hero{padding-top:16px}
 }
 html{background:var(--ink)}
