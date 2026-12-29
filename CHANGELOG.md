@@ -8,4 +8,5 @@ First independent SinewKit preview, based on the [upstream snapshot](UPSTREAM).
 - Integrated changes to Android input, media, storage and streaming. See the [comparison guide](docs/architecture.md) for review commands.
 - Added the sinewkit package with a bounded tilt helper and reduced-motion behavior.
 - Restored standalone workspace generation and corrected JNI tests that depended on an embedding application's directory layout.
+- Pinned Blood 0.0.25 in the workspace and the checkout action to a full commit.
 - Selected Hello as the default app. Kept the bone namespace and host ABI for compatibility.
