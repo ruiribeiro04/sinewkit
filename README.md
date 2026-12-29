@@ -8,7 +8,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-262329?style=flat-square"></a>
 </p>
 
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="examples/hello/app.blood">Example</a> · <a href="docs/architecture.md">Architecture</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
+<p align="center"><a href="https://ruiribeiro04.github.io/sinewkit/">Website &amp; motion lab</a> · <a href="#quick-start">Quick start</a> · <a href="examples/hello/app.blood">Example</a> · <a href="docs/architecture.md">Architecture</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
 
 # SinewKit
 

@@ -1,0 +1,67 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--hot:#ff653e;--line:#302d2b;--muted:#b7b2ae}
+body{margin:0;background:#090909;color:#f8f6f1;font:16px/1.5 Arial,Helvetica,sans-serif}
+main,nav,footer{width:min(1120px,89%);margin:auto}
+header{border-bottom:1px solid var(--line)}
+nav,nav div,.brand,footer,.links,.settings{display:flex;align-items:center;justify-content:space-between;gap:26px}
+nav{height:80px;font-size:15px}
+.brand{font-size:23px;font-weight:bold;letter-spacing:-1px;gap:9px}
+a{color:inherit;text-underline-offset:4px}
+nav a,.links a,.features a{text-decoration:none}
+a:hover,button:hover{color:var(--hot)}
+section{padding:90px 0;border-bottom:1px solid var(--line)}
+.hero{display:grid;grid-template-columns:55% 45%;align-items:center;padding:80px 0 94px}
+.mark{width:100%;mix-blend-mode:screen;animation:enter .85s ease-out}
+@keyframes enter{from{opacity:0;transform:translateY(14px)}}
+small,aside,code,.angles{font-family:ui-monospace,Consolas,monospace}
+small{text-transform:uppercase;letter-spacing:1.9px;color:#ff835e;font-size:12px}
+i{display:inline-block;width:8px;height:8px;background:var(--hot);border-radius:50%;margin-right:7px}
+h1,h2,h3{letter-spacing:-.066em;line-height:.98;margin:24px 0}
+h1{font-size:clamp(68px,8.7vw,119px)}
+h2{font-size:clamp(42px,5.5vw,76px)}
+h3{font-size:28px;letter-spacing:-1.1px}
+em,b{color:var(--hot);font-style:normal}
+p{color:var(--muted);max-width:670px;font-size:19px;line-height:1.55}
+p a{color:white}
+.hero p{max-width:470px;font-size:21px}
+.links{justify-content:flex-start;margin-top:35px;font-weight:bold}
+.primary{padding:15px 23px;background:var(--hot);color:#110e0d;border-radius:9px}
+.primary:hover{color:#111;background:#ff9777}
+.lab,.features{display:grid;grid-template-columns:1.2fr 1fr;border:1px solid var(--line);border-radius:20px;overflow:hidden;margin-top:40px;background:#141313}
+.stage{display:grid;place-items:center;min-height:320px;background:radial-gradient(#53433a 1px,transparent 1px) 0 0/19px 19px,#1c1817}
+#pad{width:65%;max-width:340px;aspect-ratio:1.62;perspective:700px;cursor:grab;touch-action:none}
+#pad:active{cursor:grabbing}
+#card{pointer-events:none;position:relative;overflow:hidden;border-radius:18px;background:linear-gradient(115deg,#ff9b72,#ff5a30 68%);height:100%;color:#211212;box-shadow:0 12px 30px #0007;border:1px solid #ffb096;padding:7%;font:bold clamp(24px,3vw,38px) Arial;letter-spacing:-2px}
+#card span{position:absolute;bottom:12%;left:7%;font:12px monospace;letter-spacing:2px}
+#rings i{position:absolute;left:48%;top:32%;border:2px solid #371814;width:52%;height:55%;background:none}
+.editor,.features a{padding:36px}
+pre{overflow:auto;line-height:1.6;font-size:16px}
+.angles{display:flex;gap:44px;color:var(--muted);font-size:14px;border-block:1px solid var(--line);padding:16px 0}
+output{display:block;color:white;font-size:24px}
+.settings{margin-top:20px;font-size:14px}
+input{accent-color:var(--hot)}
+button{cursor:pointer;background:#202020;border:1px solid #48433f;color:white;border-radius:8px;padding:8px 15px}
+aside,footer{color:var(--muted);font-size:13px;margin-top:20px}
+.features{grid-template-columns:repeat(3,1fr)}
+.features a+a{border-left:1px solid var(--line)}
+.features p{font-size:16px;margin-bottom:0}
+.shell{position:relative;background:#181616;border:1px solid var(--line);padding:20px 30px;border-radius:15px;margin:32px 0}
+.shell button{position:absolute;right:20px;top:20px}
+.shell pre{padding-right:70px}
+footer{padding:25px 0 44px;flex-wrap:wrap}
+@media(max-width:800px){
+.hero,.features,.lab{grid-template-columns:1fr}
+.hero{padding:42px 0}.mark{grid-row:1;width:min(60%,300px);justify-self:center;margin-bottom:24px}
+h1{font-size:clamp(51px,13vw,88px)}
+section{padding:60px 0}
+.features a+a{border-left:none;border-top:1px solid var(--line)}
+nav,nav div,.links{gap:14px;font-size:14px}.brand{font-size:19px;gap:4px}.brand img{width:26px;height:26px}
+.hero p,p{font-size:17px}
+.editor,.features a,.shell{padding:23px}
+.shell{padding-top:55px}.shell pre{padding:0;white-space:pre-wrap;overflow-wrap:anywhere}
+footer{gap:10px;display:grid}
+.stage{min-height:270px}.primary{padding:14px 16px}
+.lab>*{min-width:0}
+}
+@media(max-width:430px){nav div a:first-child{display:none}.editor pre{font-size:14px}}
+@media(prefers-reduced-motion:reduce){.mark{animation:none}}
