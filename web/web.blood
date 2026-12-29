@@ -68,3 +68,20 @@ fn at(bytes: [u8], i: u64) -> u32 {
 pub fn read_byte(handle: u64, index: u32) -> u32 {
     std.hot.with_box<Held, u32>(handle) { h => at(h.labels, index.to_u64()) }
 }
+
+/// Sample a single transform channel without duplicating pose math in JS.
+@export("sample")
+pub fn sample(kind: u32, x: f32, y: f32, reduced: u32, channel: u32) -> f32 {
+    let calm = reduced != 0
+    let p = if kind == 0 { sinewkit.fan(x, 120.0, 32.0, y, calm) }
+        else if kind == 1 { sinewkit.flip(x, calm).pose }
+        else { sinewkit.inspect(bone.Pose {}, x, y, calm) }
+    if channel == 0 { return p.move_x }
+    if channel == 1 { return p.move_y }
+    if channel == 2 { return p.rotate }
+    if channel == 3 { return p.rotate_x }
+    if channel == 4 { return p.rotate_y }
+    if channel == 5 { return p.light.x }
+    if channel == 6 { return p.light.y }
+    if sinewkit.flip(x, calm).back { 1.0 } else { 0.0 }
+}

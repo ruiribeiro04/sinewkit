@@ -1,0 +1,73 @@
+namespace sinewkit
+
+/// Supply app-owned colors. Identity and content stay outside the framework.
+@derive(Copy)
+pub struct Palette {
+    pub surface: u32 = 0x242424
+    pub ink: u32 = 0xFFFFFF
+    pub accent: u32 = 0xFF6655
+    pub contrast: u32 = 0x101010
+    pub radius: f32 = 12.0
+}
+
+/// Apply the surface, text color and corner radius to a padded container.
+pub fn panel(p: Palette) -> bone.Style {
+    bone.Style { background: bone.rgb(p.surface), color: bone.rgb(p.ink), radius: p.radius, padding: 16.0, gap: 10.0 }
+}
+
+/// Use in a row for filters or in a dock for exclusive navigation.
+pub fn choice<Msg>(mut v: bone.View<Msg>, key: str, title: str, active: bool, move msg: Msg, p: Palette) {
+    let bg = if active { p.accent } else { p.surface }
+    let fg = if active { p.contrast } else { p.ink }
+    let _ = v.begin(key, bone.V_VIEW, bone.Style { background: bone.rgb(bg), padding: 14.0, radius: p.radius })
+    defer v.close()
+    if !v.skips() {
+        v.role(.Button)
+        v.label(title)
+        v.selected(active)
+        v.on_press(move msg)
+        v.text("label", title, bone.Style { color: bone.rgb(fg), font_size: 16.0 })
+    }
+}
+
+/// Normalized slot (-1..1), horizontal radius and vertical sag in logical units.
+pub fn fan(slot: f32, radius: f32, sag: f32, spread: f32, reduced: bool) -> bone.Pose {
+    let u = unit(slot)
+    let k = if reduced { 0.0 } else { (unit(spread * 2.0 - 1.0) + 1.0) * 0.5 }
+    bone.Pose { move_x: radius*u, move_y: k*sag*u*u, rotate: k*u*22.0 }
+}
+
+@derive(Copy)
+/// Choose the visible artwork with back, then apply pose to its container.
+pub struct Face { pub back: bool, pub pose: bone.Pose }
+
+/// Swap the artwork edge-on. The second face remains readable.
+pub fn flip(progress: f32, reduced: bool) -> Face {
+    let t = (unit(progress*2.0-1.0)+1.0)*0.5
+    let back = t >= 0.5
+    let angle = if reduced { 0.0 } else if back { (t-1.0)*180.0 } else { t*180.0 }
+    Face { back, pose: bone.Pose { rotate_y: angle } }
+}
+
+/// Apply a pointer-controlled light while preserving the original translation.
+pub fn inspect(base: bone.Pose, x: f32, y: f32, reduced: bool) -> bone.Pose {
+    if reduced { return base }
+    let p = tilt(base, x, y, 18.0, false)
+    bone.Pose { light: bone.Light { x: 0.5+unit(x)*0.5, y: 0.5+unit(y)*0.5, shine: 0.4, gloss: 0.25 }, ..p }
+}
+
+test "fan is symmetric and remains readable with motion off" {
+    let a = fan(-1.0, 60.0, 20.0, 1.0, false)
+    let b = fan(1.0, 60.0, 20.0, 1.0, false)
+    assert a.move_x == -b.move_x && a.move_y == b.move_y
+    assert a.rotate == -b.rotate
+    assert fan(1.0, 60.0, 20.0, 1.0, true).rotate == 0.0
+}
+test "faces switch at the midpoint and inspection respects motion" {
+    assert !flip(0.49, false).back && flip(0.5, false).back
+    assert flip(1.5, false).pose.rotate_y == 0.0
+    assert flip(0.7, true).pose.rotate_y == 0.0
+    let p = bone.Pose { move_x: 9.0 }
+    assert inspect(p, 1.0, 1.0, true) == p
+    assert inspect(p, 2.0, -2.0, false).light.x == 1.0
+}

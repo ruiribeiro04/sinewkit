@@ -1,0 +1,25 @@
+namespace sinewkit
+
+struct DemoState { reverse: bool = false }
+@derive(Copy, Eq)
+enum DemoMsg { Turn }
+
+fn demo_on(mut s: DemoState, move msg: DemoMsg, mut cmds: bone.Cmds<DemoMsg>) {
+    match move msg { .Turn => { s.reverse = !s.reverse } }
+}
+
+fn demo_draw(s: DemoState, mut v: bone.View<DemoMsg>) {
+    let palette = Palette {}
+    v.col("print", panel(palette)) { mut v =>
+        let t = if s.reverse { 1.0 } else { 0.0 }
+        let title = if flip(t, true).back { "Reverse" } else { "Front" }
+        choice(mut v, "face", title, s.reverse, .Turn, palette)
+    }
+}
+
+test "a themed choice dispatches and swaps the visible face" {
+    let t = bone.Test.open<DemoState, DemoMsg>(DemoState {}, demo_draw, demo_on)
+    assert t.text("print/face/label") == "Front"
+    t.tap("print/face")
+    assert t.text("print/face/label") == "Reverse"
+}

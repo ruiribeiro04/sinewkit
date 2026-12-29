@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Components — SinewKit</title>
+<meta name="theme-color" content="#090909">
+<meta name="description" content="An Android-first UI framework for Blood. Try live WebAssembly components and build your first native app.">
+<meta property="og:image" content="https://ruiribeiro04.github.io/sinewkit/media/social.jpg">
+<link rel="icon" href="media/mark.webp">
+<link rel="preload" href="media/anton.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="media/mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script src="look.js"></script>
+<script defer src="catalog.js"></script>
+<script defer src="components.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav>
+<a href="index.html" class="brand"><img width="34" height="34" src="media/mark.webp" alt="">SinewKit</a>
+<a href="components.html">Components</a><a href="index.html#guide">Docs</a><a href="https://github.com/ruiribeiro04/sinewkit">GitHub ↗</a>
+<select id="look" aria-label="Site theme"><option value="ink">Ink</option><option value="press">Press</option><option value="night">Velvet</option><option value="grid">Signal</option></select>
+</nav></header>
+<main id="main">
+<section id="components">
+<div class="title"><small>01 / LIVE STUDIES　 <a href="#index">API index ↓</a></small><span id="status" role="status">Loading WebAssembly…</span></div>
+<h1>Components</h1><noscript>These previews need JavaScript and WebAssembly. The setup instructions work without them.</noscript>
+<div class="tabs" aria-label="Components"><a href="#motion">Tilt</a><a href="#fan">Fan</a><a href="#flip">Flip</a><a href="#inspect">Inspect</a><a href="#button">Button</a><a href="#switch">Switch</a><a href="#slider">Slider</a></div>
+<div id="preview" hidden>
+<div class="stage">
+<div id="motion" class="demo">
+<div id="pad" tabindex="0" role="group" aria-label="Tilt the card using arrow keys or a pointer. Home resets it.">
+<div id="card" inert><strong>SinewKit</strong><span>SK—01</span><img src="media/hand.webp" alt="" draggable="false" width="1360" height="765"></div></div>
+<div class="controls"><label><input id="calm" type="checkbox">Reduce motion</label><button id="reset">Reset</button></div>
+</div>
+<div id="fan" class="demo" hidden><div class="deck" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><label>Spread <input id="spread" type="range" value="82"></label></div>
+<div id="flip" class="demo" hidden><div class="plate" id="face"></div><label>Turn <input id="turn" type="range" value="24"></label></div>
+<div id="inspect" class="demo" hidden><div class="plate" id="lens">III</div><label>X <input id="lx" type="range" value="73"></label> <label>Y <input id="ly" type="range" value="30"></label></div>
+<div id="button" class="demo" hidden><output id="count"></output><div class="controls"><button id="add"></button><button id="clear"></button></div></div>
+<div id="switch" class="demo" hidden><div id="paper"><strong>Aa</strong><span>Open Mono</span></div><label class="controls">Dark mode <input type="checkbox" role="switch" id="theme"></label></div>
+<div id="slider" class="demo" hidden><div id="wave" aria-hidden="true"></div><label class="controls">Amplitude <input id="level" type="range" min="0" max="100" step="1"></label></div>
+</div>
+<div class="source"><a id="src" href="https://github.com/ruiribeiro04/sinewkit/blob/main/web/web.blood">web.blood ↗</a><pre><code id="code"></code></pre><output id="result" aria-live="off"></output><p id="hint"></p></div>
+</div>
+<details><summary>What runs in WebAssembly?</summary><p>The compiled <a href="https://github.com/ruiribeiro04/sinewkit/blob/main/web/web.blood">Blood module</a> runs SinewKit’s pose and face helpers and the Bone view and message code. It feeds taps, flips and slider events through the framework’s test host. HTML and CSS display the returned values and labels. For Android rendering, haptics and touch behavior, run the native app.</p></details>
+</section>
+<section id="index">
+<small>02 / FIELD GUIDE</small>
+<h2>API index</h2>
+<p>Explore public View methods and SinewKit helpers. Open a row for its signature and implementation.</p>
+<details><summary>How are collections assigned?</summary>
+<p>We compare View method names in the <a href="https://github.com/ruiribeiro04/sinewkit/tree/c93cfcf70958a81523ae0fb8c3ce2e07f9abe26f/bone">Bone Native snapshot</a> and <a href="https://github.com/erkamyaman/blood-native/tree/57046d91939df033e3085ebb797788350c4bfbb7/blood/native">Blood Native snapshot</a>. Shared names appear under Blood Native. Names found only in the fork baseline appear under Bone Native. SinewKit covers the local package and additions since that baseline. This comparison cannot establish authorship or identical behavior.</p></details>
+<div class="tabs" id="origins"></div>
+<div class="filters"><input type="search" id="query" aria-label="Search API" placeholder="Search methods, types, files…"><select id="family" aria-label="API family"><option value="">All families</option></select><output id="total"></output></div>
+<div id="rows"></div></section>
+</main>
+<footer><span><a href="https://github.com/ruiribeiro04">Rui Neves</a> · <a href="https://github.com/ruiribeiro04/sinewkit/blob/main/LICENSE">MIT</a></span><span>Based on <a href="https://github.com/tuancookiez-hub/bone-native">Bone Native</a> and <a href="https://github.com/erkamyaman/blood-native">Blood Native</a></span></footer>
+</body></html>

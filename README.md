@@ -11,7 +11,7 @@
   <a href="#status-and-origins"><img src="assets/badges/stage.svg" alt="stage Alpha"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="assets/badges/blood.svg" alt="Blood 0.0.25"></a>
   <a href="#build-for-a-phone"><img src="assets/badges/android.svg" alt="Android ARM64"></a>
-  <a href="https://ruiribeiro04.github.io/sinewkit/#components"><img src="assets/badges/preview.svg" alt="preview Wasm"></a>
+  <a href="https://ruiribeiro04.github.io/sinewkit/components.html"><img src="assets/badges/preview.svg" alt="preview Wasm"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" alt="license MIT"></a>
 </p>
 
@@ -34,41 +34,59 @@ SinewKit extends [Bone Native](https://github.com/tuancookiez-hub/bone-native) w
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="https://ruiribeiro04.github.io/sinewkit/#motion"><picture>
+      <a href="https://ruiribeiro04.github.io/sinewkit/components.html#motion"><picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="assets/pose.webp">
         <img width="100%" src="assets/pose.gif" alt="A card turning about two axes with its live angles">
       </picture></a><br>
-      <a href="https://ruiribeiro04.github.io/sinewkit/#motion"><strong>Try Tilt ↗</strong></a>
+      <a href="https://ruiribeiro04.github.io/sinewkit/components.html#motion"><strong>Try Tilt ↗</strong></a>
     </td>
     <td width="50%" align="center">
-      <a href="https://ruiribeiro04.github.io/sinewkit/#button"><picture>
+      <a href="https://ruiribeiro04.github.io/sinewkit/components.html#button"><picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="assets/counter.webp">
         <img width="100%" src="assets/counter.gif" alt="The counter increases with each tap and returns to zero">
       </picture></a><br>
-      <a href="https://ruiribeiro04.github.io/sinewkit/#button"><strong>Try Button ↗</strong></a>
+      <a href="https://ruiribeiro04.github.io/sinewkit/components.html#button"><strong>Try Button ↗</strong></a>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <a href="https://ruiribeiro04.github.io/sinewkit/#switch"><picture>
+      <a href="https://ruiribeiro04.github.io/sinewkit/components.html#switch"><picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="assets/switch.webp">
         <img width="100%" src="assets/switch.gif" alt="Light and dark samples follow a Boolean value">
       </picture></a><br>
-      <a href="https://ruiribeiro04.github.io/sinewkit/#switch"><strong>Try Switch ↗</strong></a>
+      <a href="https://ruiribeiro04.github.io/sinewkit/components.html#switch"><strong>Try Switch ↗</strong></a>
     </td>
     <td width="50%" align="center">
-      <a href="https://ruiribeiro04.github.io/sinewkit/#slider"><picture>
+      <a href="https://ruiribeiro04.github.io/sinewkit/components.html#slider"><picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="assets/slider.webp">
         <img width="100%" src="assets/slider.gif" alt="Amplitude changes as the slider moves">
       </picture></a><br>
-      <a href="https://ruiribeiro04.github.io/sinewkit/#slider"><strong>Try Slider ↗</strong></a>
+      <a href="https://ruiribeiro04.github.io/sinewkit/components.html#slider"><strong>Try Slider ↗</strong></a>
     </td>
   </tr>
 </table>
 
 These recordings pair each control with its live output. The [compiled Blood module](web/web.blood) runs the tilt calculation and passes control events through the framework’s test host. The browser draws the previews. Run [Hello](examples/hello/app.blood) on Android to try native rendering and haptics.
 
-[Open the component lab](https://ruiribeiro04.github.io/sinewkit/#components) · [View stills](assets/still.webp) · [Inspect the Wasm tests](tools/web_test.mjs)
+[Open the component lab](https://ruiribeiro04.github.io/sinewkit/components.html) · [View stills](assets/still.webp) · [Inspect the Wasm tests](tools/web_test.mjs)
+
+### Compose a collection
+
+[Fan](https://ruiribeiro04.github.io/sinewkit/components.html#fan) positions items across a curved row.
+[Flip](https://ruiribeiro04.github.io/sinewkit/components.html#flip) switches artwork at the midpoint.
+[Inspect](https://ruiribeiro04.github.io/sinewkit/components.html#inspect) adds pointer-driven lighting to a resting pose.
+
+```blood
+let base = sinewkit.fan(slot, 120.0, 32.0, spread, reduced)
+let pose = sinewkit.inspect(base, x, y, reduced)
+```
+
+Pass a slot and pointer coordinates in −1…1 and a spread in 0…1. With reduced motion, the row stays flat and inspection preserves the resting pose. The app supplies its own artwork, labels, state and gesture timing.
+
+Use [Palette, panel and choice](sinewkit/collection.blood) for themed selections. The [view test](sinewkit/collection_tests.blood) shows how a tap updates the selected face.
+
+Browse the [API index](https://ruiribeiro04.github.io/sinewkit/components.html#index) by family or collection. To regenerate it, run `python3 tools/catalog.py /path/to/blood-native` from a full clone. Both repositories need the snapshot commits pinned in the script.
+
 
 <details>
 <summary>Build the browser previews locally</summary>
