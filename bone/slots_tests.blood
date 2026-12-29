@@ -1,0 +1,56 @@
+/// Every Java method has its own place in the app's memory, and none may reach the class table.
+namespace bone
+
+priv fn ascii_at(text: str, at: u64, mark: str) -> bool {
+    if at + mark.len() > text.len() { return false }
+    for i in 0..mark.len() { if text.byte(at + i) != mark.byte(i) { return false } }
+    true
+}
+
+test "every Java slot is unique and inside the method table" {
+    provide { std.sys.Host } {
+        let seen: Vec<u64> = []
+        let files = std.sys.Fs.list("bone")?
+        for file in files {
+            let name = file.name
+            if !name.ends_with(".blood") { continue }
+            let text = std.sys.Fs.read_text("bone/$name")?
+            let at: u64 = 0
+            while at < text.len() {
+                if ascii_at(text, at, "Java { at: ") {
+                    let from = at + 11
+                    let to = from
+                    let n: u64 = 0
+                    while to < text.len() && text.byte(to) >= '0' && text.byte(to) <= '9' {
+                        n = n * 10 + (text.byte(to) - '0').to_u64()
+                        to += 1
+                    }
+                    if to > from {
+                        assert n < D_WORDS - D_HOMES
+                        for other in seen { assert other != n }
+                        seen.push(n)
+                    }
+                    at = to
+                } else {
+                    at += 1
+                }
+            }
+        }
+        assert seen.len() > 100
+    }
+}
+
+test "every kind of news from Android and to the app has its own number" {
+    provide { std.sys.Host } {
+        for (file, mark) in [("droid", "const AT_"), ("runtime", "pub const EV_")] {
+            let seen: Vec<str> = []
+            for line in std.sys.Fs.read_text("bone/$file.blood")?.split("\n") {
+                if !line.contains(mark) || !line.contains(": u32 = ") { continue }
+                let number = line.split(" = ")[1]
+                assert !seen.contains(number.clone())
+                seen.push(number.clone())
+            }
+            assert seen.len() > 10
+        }
+    }
+}

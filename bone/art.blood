@@ -1,0 +1,29 @@
+namespace bone
+
+/// Pictures shown as card art: `thumb` stands in until `full` is ready, then `full` replaces it. The full picture is never taken from the
+/// thumbnail. Both addresses are `asset:`, `file:` or an internet address.
+pub fn View.art<Msg>(mut v: View<Msg>, key: str, thumb: str, full: str, fit: Fit, s: Style) {
+    let overflow: Overflow = .Hidden
+    let i = v.leaf(key, V_IMAGE, Style { overflow, ..s })
+    let t = quoted(thumb)
+    let f = quoted(full)
+    v.set_json(i, K_SOURCE, "[\"art\",$t,$f]")
+    v.set_name(i, K_RESIZE_MODE, match fit {
+        .Cover => S_COVER
+        .Contain => S_CONTAIN
+        .Stretch => S_STRETCH
+        .Center => S_CENTER
+    })
+}
+
+/// Preloads a few pictures that the next screen will need. Names are `asset:`, `file:` or internet addresses; a bare name is an asset.
+/// At most `PIC_WARM` pictures are taken from one call, and memory stays bounded by the picture cache.
+pub fn View.warm<Msg>(mut v: View<Msg>, names: Vec<str>) {
+    for n in names {
+        if v.warm.len() >= PIC_WARM { break }
+        if n.len() == 0 { continue }
+        let seen = false
+        for one in v.warm { if one == n { seen = true } }
+        if !seen { v.warm.push(n.clone()) }
+    }
+}

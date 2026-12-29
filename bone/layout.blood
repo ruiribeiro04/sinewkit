@@ -66,6 +66,9 @@ priv struct Kid {
     known: bool
     stretch: bool
     align: Align
+    /// The limits along the line that growth and shrinking must keep.
+    low_main: f32
+    high_main: f32
 }
 
 /// Lays the whole tree out in a room of `w` by `h`. Fill `pieces` first, one for each node.
@@ -122,10 +125,12 @@ priv fn Layout.fit(mut l: Layout, t: Tree, i: u64, w: f32, h: f32, exact_w: bool
     let bottom = pick(s.padding_bottom, s.padding_y, s.padding) + pick(s.border_bottom, UNSET, s.border_width)
     let room_w = less(w, left + right)
     let room_h = less(h, top + bottom)
+    // A box with no room is not wrapped letter by letter: it is asked how tall it would be with room, so a zero-width row does not explode.
+    let measure_w = if room_w <= 0.0 { FREE } else { room_w }
     let (inner_w, inner_h) = if t.nodes[i].view == V_TEXT && t.nodes[i].slot != NONE {
-        l.text_size(t.nodes[i].slot.to_u64(), l.pieces[i], room_w)
+        l.text_size(t.nodes[i].slot.to_u64(), l.pieces[i], measure_w)
     } else if is_measured(t.nodes[i].view) {
-        Ruler.size(l.pieces[i], room_w)
+        Ruler.size(l.pieces[i], measure_w)
     } else {
         l.flow(t, i, s, Frame { x: left, y: top, w: room_w, h: room_h }, exact_w, exact_h, place)
     }
@@ -219,6 +224,7 @@ priv fn Layout.kid(
     let stretch = align is .Stretch && want_across == UNSET
     let known = want_across != UNSET || stretch && exact_across && !s.wrap
     let (low, high) = if row { (k.min_height, k.max_height) } else { (k.min_width, k.max_width) }
+    let (low_main, high_main) = if row { (k.min_width, k.max_width) } else { (k.min_height, k.max_height) }
     let cross = if want_across != UNSET { hold_in(want_across, low, high) } else { hold_in(less(across, side + other), low, high) }
     if k.aspect != UNSET && k.aspect > 0.0 && known && want_main == UNSET { want_main = if row { cross * k.aspect } else { cross / k.aspect } }
     let flex = if k.flex != UNSET && k.flex > 0.0 { k.flex } else { 0.0 }
@@ -233,26 +239,42 @@ priv fn Layout.kid(
         let (kw, kh) = if row { l.fit(t, c, long, cross, false, known && cross < FREE, false) } else { l.fit(t, c, cross, long, known && cross < FREE, false, false) }
         if row { kw } else { kh }
     }
-    let size = if row { hold_in(base, k.min_width, k.max_width) } else { hold_in(base, k.min_height, k.max_height) }
+    let size = hold_in(base, low_main, high_main)
     let grow = if k.grow != UNSET { k.grow } else { flex }
     let shrink = if k.shrink != UNSET { k.shrink } else if flex > 0.0 { 1.0 } else { 0.0 }
-    Kid { node: c, main: size, cross, grow, shrink, before, after, side, other, known, stretch, align }
+    Kid { node: c, main: size, cross, grow, shrink, before, after, side, other, known, stretch, align, low_main, high_main }
 }
 
 /// Gives spare room to those who grow, or takes missing room from those who shrink. Returns how much changed.
 priv fn share(mut kids: Vec<Kid>, from: u64, to: u64, spare: f32) -> f32 {
-    let parts: f32 = 0.0
-    for k in from..to { parts += if spare > 0.0 { kids[k].grow } else { kids[k].shrink * kids[k].main } }
-    if parts <= 0.0 { return 0.0 }
     let changed: f32 = 0.0
-    // Less than one part in all gives away only that much, as in CSS.
-    let whole = if spare > 0.0 && parts < 1.0 { 1.0 } else { parts }
-    for k in from..to {
-        let part = if spare > 0.0 { kids[k].grow } else { kids[k].shrink * kids[k].main }
-        let by = spare * part / whole
-        let next = std.num.max(0.0, kids[k].main + by)
-        changed += next - kids[k].main
-        kids[k].main = next
+    // A child that reaches its limit leaves the rest for the others.
+    let left = spare
+    let passes: u64 = to - from + 1
+    for _ in 0..passes {
+        if left.abs() < 0.0001 { break }
+        let parts: f32 = 0.0
+        for k in from..to {
+            if spare > 0.0 && kids[k].high_main != UNSET && kids[k].main >= kids[k].high_main { continue }
+            if spare < 0.0 && (kids[k].low_main != UNSET && kids[k].main <= kids[k].low_main || kids[k].main <= 0.0) { continue }
+            parts += if spare > 0.0 { kids[k].grow } else { kids[k].shrink * kids[k].main }
+        }
+        if parts <= 0.0 { break }
+        // Less than one part in all gives away only that much, as in CSS.
+        let whole = if spare > 0.0 && parts < 1.0 { 1.0 } else { parts }
+        let used: f32 = 0.0
+        for k in from..to {
+            if spare > 0.0 && kids[k].high_main != UNSET && kids[k].main >= kids[k].high_main { continue }
+            if spare < 0.0 && (kids[k].low_main != UNSET && kids[k].main <= kids[k].low_main || kids[k].main <= 0.0) { continue }
+            let part = if spare > 0.0 { kids[k].grow } else { kids[k].shrink * kids[k].main }
+            let by = left * part / whole
+            let next = hold_in(std.num.max(0.0, kids[k].main + by), kids[k].low_main, kids[k].high_main)
+            used += next - kids[k].main
+            changed += next - kids[k].main
+            kids[k].main = next
+        }
+        if used.abs() < 0.0001 { break }
+        left -= used
     }
     changed
 }

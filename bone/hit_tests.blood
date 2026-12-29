@@ -1,0 +1,78 @@
+/// Touches on a page, a sheet or the tabs must not reach what lies below them.
+namespace bone
+
+priv layer HitPaper: Ruler {
+    fn size(_piece: u64, _room: f32) -> (f32, f32) { (100.0, 20.0) }
+}
+
+priv fn hit_build(page: bool, sheet: bool) -> (Tree, Vec<Frame>) {
+    let v = View.new<u8>()
+    v.start(Env { width: 400.0, height: 800.0 })
+    let _ = v.begin("stack", V_VIEW, Style { flex: 1.0 })
+    let _ = v.begin("under", V_VIEW, Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0 })
+    let _ = v.begin("tabButton", V_VIEW, Style { position: .Absolute, left: 0.0, right: 0.0, top: 200.0, height: 80.0 })
+    v.on_press(1u8)
+    v.close()
+    v.close()
+    if page {
+        let p = v.begin("page", V_VIEW, Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0 })
+        v.tree.nodes[p.to_u64()].flags |= F_SCREEN
+        let _ = v.begin("pageButton", V_VIEW, Style { position: .Absolute, left: 0.0, right: 0.0, top: 600.0, height: 80.0 })
+        v.on_press(2u8)
+        v.close()
+        v.close()
+    }
+    if sheet {
+        let p = v.begin("sheet", V_VIEW, Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0 })
+        v.tree.nodes[p.to_u64()].flags |= F_SCREEN
+        v.close()
+    }
+    v.close()
+    v.finish()
+    for i in 0..v.tree.nodes.len() { v.tree.nodes[i].slot = i.to_u32() }
+    let l = Layout {}
+    for i in 0..v.tree.nodes.len() { l.pieces.push(i) }
+    provide { HitPaper } { l.run(v.tree, 400.0, 800.0) }
+    (v.tree, l.frames)
+}
+
+test "a small button under a page or a sheet is never reached by its 48-point reach" {
+    let (t, f) = hit_build(true, false)
+    let tab = t.find(Id.of("stack/under/tabButton"))
+    let page = t.find(Id.of("stack/page/pageButton"))
+    assert tab != NONE && page != NONE
+    // During arrival the page below is still visible; a touch on the page is not the tab row behind it.
+    assert hit_target(t, f, [], 200.0, 240.0) == NONE
+    // The page's own small button keeps its reach.
+    assert hit_target(t, f, [], 200.0, 620.0) == t.nodes[page.to_u64()].slot
+    // A settled page hides what is under it.
+    let under = t.find(Id.of("stack/under"))
+    t.put_hidden(under, true)
+    assert hit_target(t, f, [], 200.0, 240.0) == NONE
+    // A sheet on top hides the page and the tabs under it.
+    let (s, sf) = hit_build(true, true)
+    assert hit_target(s, sf, [], 200.0, 240.0) == NONE
+    assert hit_target(s, sf, [], 200.0, 640.0) == NONE
+}
+
+test "with no page open the tab row is reached" {
+    let (t, f) = hit_build(false, false)
+    let tab = t.find(Id.of("stack/under/tabButton"))
+    assert tab != NONE
+    assert hit_target(t, f, [], 200.0, 240.0) == t.nodes[tab.to_u64()].slot
+}
+
+test "a sheet shade swallows touches even when a tap does not close it" {
+    let v = View.new<u8>()
+    v.start(Env { width: 400.0, height: 800.0 })
+    v.stack("nav") { mut v =>
+        v.text("home", "Home", Style {})
+        v.screen("sheet", Screen { title: "Sheet", presentation: .Sheet, sheet_fit: true }) { mut v =>
+            v.text("body", "Body", Style {})
+        }
+    }
+    let shade = v.tree.find(Id.of("nav/sheet/~shade"))
+    assert shade != NONE
+    assert v.tree.nodes[shade.to_u64()].flags & F_SWALLOW != 0
+    assert v.tree.nodes[shade.to_u64()].flags & F_PRESS == 0
+}

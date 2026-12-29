@@ -224,12 +224,7 @@ priv fn pick_thread(d: Droid, kind: u32, about: u64) needs { Vm, std.Unsafe } { 
 priv fn pick_home(d: Droid) -> str needs { Vm, std.Unsafe } { "${d.str(d.obj(d.get(D_ACTIVITY), PICK_HOME, [0]))}/picked/" }
 
 /// The place in the phone of an address such as "file:picked/17-0.jpg", or nothing when it is no file.
-pub fn Droid.pick_path(d: Droid, link: str) -> str needs { Vm, std.Unsafe } {
-    if link.starts_with(PICK_FOLDER) { return "${pick_home(d)}${link[PICK_FOLDER.len()..link.len()]}" }
-    if link.starts_with("file:///") { return link[7..link.len()].clone() }
-    if link.starts_with("file:/") { return link[5..link.len()].clone() }
-    ""
-}
+pub fn Droid.pick_path(d: Droid, link: str) -> str needs { Vm, std.Unsafe } { pick_link_path(pick_home(d), link) }
 
 priv fn pick_file_at(d: Droid, path: str) -> u64 needs { Vm, std.Unsafe } { d.make(PICK_FILE_AT, [d.words(path)]) }
 
@@ -294,6 +289,7 @@ priv const COPY_PHOTOS: u64 = 0
 priv const COPY_FILE: u64 = 1
 priv const COPY_TAKEN: u64 = 2
 priv const COPY_OUT: u64 = 3
+priv const COPY_READ: u64 = 4
 
 priv fn pick_send(d: Droid, kind: u64, uris: Vec<u64>, path: str) needs { Vm, std.Unsafe } {
     let at = Vm.room(5, 8)
@@ -313,6 +309,14 @@ priv fn pick_copies(d: Droid, at: u64) needs { Vm, std.Unsafe } {
         let bytes = if out == 0 { 0 } else { d.still_long(PICK_COPY_OUT, [pick_place(d, d.str(j.path)), out]) }
         if out != 0 { d.run(out, OUT_CLOSE, [0]) }
         said = if bytes > 0 || out != 0 && pick_is_empty(d, d.str(j.path)) { "pick exported" } else { "pick failed export" }
+        d.end_frame()
+    } else if j.kind == COPY_READ {
+        d.frame()
+        let link = d.str(j.path)
+        let path = d.pick_path(link)
+        let bytes = if path.len() == 0 { 0 } else { d.still(PICK_READ_ALL, [pick_place(d, path)]) }
+        let text = if bytes == 0 { 0 } else { d.make(PICK_TEXT_OF, [bytes, d.words("UTF-8")]) }
+        said = if text == 0 { "pick failed text" } else { "pick text [${quoted(link)},${quoted(d.str(text))}]" }
         d.end_frame()
     } else {
         let all = ""
@@ -386,7 +390,7 @@ pub fn DroidHost.pick_call<S, Msg>(mut h: DroidHost<S, Msg>, token: u32, module:
         h.pick.max = std.num.max(n[0], 1.0).to_u64()
         h.pick.video = n[1] == 1.0
         let kind = d.words(if h.pick.video { "video/*" } else { "image/*" })
-        if d.get(D_SDK) >= 33 {
+        if d.get(D_SDK) >= 33 && !h.pick.video {
             let go = d.make(NEW_INTENT, [d.words("android.provider.action.PICK_IMAGES")])
             let _ = d.obj(go, INTENT_TYPE, [kind])
             let most = std.num.min(h.pick.max.to_i32(), d.still_int(PICK_LIMIT, [0]))
@@ -418,14 +422,7 @@ pub fn DroidHost.pick_call<S, Msg>(mut h: DroidHost<S, Msg>, token: u32, module:
     if method == "snap" { return if h.lens_snap() { .Yes } else { .No } }
     let t = list_words(args)
     if method == "read" && t.len() == 1 {
-        let path = d.pick_path(t[0])
-        let bytes = if path.len() == 0 { 0 } else { d.still(PICK_READ_ALL, [pick_place(d, path)]) }
-        let text = if bytes == 0 { 0 } else { d.make(PICK_TEXT_OF, [bytes, d.words("UTF-8")]) }
-        if text == 0 {
-            h.reply_news("pick failed text")
-            return .No
-        }
-        h.reply_news("pick text [${quoted(t[0])},${quoted(d.str(text))}]")
+        pick_send(d, COPY_READ, [], t[0])
         return .Yes
     }
     if method == "keep" && t.len() == 2 {
@@ -605,7 +602,7 @@ priv fn pick_reads(d: Droid, at: u64) needs { Vm, std.Unsafe } {
 pub fn DroidHost.pick_make<S, Msg>(mut h: DroidHost<S, Msg>, slot: u64, view: u32) -> u64 needs { Vm, std.Unsafe } {
     let d = h.d
     let box = d.make(NEW_BOX, [d.get(D_ACTIVITY)])
-    if h.app.view.tree.pick_look(h.nodes[slot]) == PICK_CAMERA {
+    if h.app.view.tree.pick_look(h.node_of(slot)) == PICK_CAMERA {
         h.lens_leave()
         let screen = d.make(LENS_SCREEN, [d.get(D_ACTIVITY)])
         d.run(screen, SET_PLACE, [d.make(NEW_PLACE, [ji(-1), ji(-1), ji(51)])])
@@ -858,8 +855,8 @@ priv fn DroidHost.date_event<S, Msg>(mut h: DroidHost<S, Msg>, mut w: Wire, what
     let d = h.d
     let slot = about & 0xFFFF_FFFF
     let at = h.date_at(slot)
-    if at == h.pick.dates.len() || slot >= h.parts.len() || slot >= h.nodes.len() || h.nodes[slot] == NONE { return }
-    let node = h.nodes[slot]
+    if at == h.pick.dates.len() || slot >= h.parts.len() || slot >= h.nodes.len() || h.node_of(slot) == NONE { return }
+    let node = h.node_of(slot)
     let o = h.parts[slot].obj
     let day = h.pick.dates[at].day
     if what == AT_DATE_FIELD {

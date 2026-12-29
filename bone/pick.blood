@@ -327,6 +327,30 @@ priv fn pick_tidy(name: str, plain: bool) -> str {
 
 priv const PICK_FOLDER: str = "file:picked/"
 
+/// Whether what follows `file:picked/` is a plain file name in the picked folder: letters, digits, dots, underscores and dashes, never a path or `..`.
+priv fn pick_name_ok(name: str) -> bool {
+    if name.len() == 0 || name == "." { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-'
+        if !ok { return false }
+        if c == '.' && i > 0 && name.byte(i - 1) == '.' { return false }
+    }
+    true
+}
+
+/// The place in the phone of an address such as "file:picked/17-0.jpg", or nothing when it is no file. `home` is the picked folder, ending in `/`.
+pub fn pick_link_path(home: str, link: str) -> str {
+    if link.starts_with(PICK_FOLDER) {
+        let name = link[PICK_FOLDER.len()..link.len()].clone()
+        if !pick_name_ok(name) { return "" }
+        return "$home$name"
+    }
+    if link.starts_with("file:///") { return link[7..link.len()].clone() }
+    if link.starts_with("file:/") { return link[5..link.len()].clone() }
+    ""
+}
+
 /// The first word of a text, and what comes behind it.
 priv fn pick_split(text: str) -> (str, str) {
     let end: u64 = 0

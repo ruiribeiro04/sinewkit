@@ -1,5 +1,5 @@
 """Writes the names that Blood may call into the two package files, from the code itself, and chooses the app
-that is built: python tools/names.py [examples/rain]
+that is built: python tools/names.py [examples/hello]
 
 The app may be in a folder of its own, anywhere. Blood wants everything it builds inside one folder, so such an app is copied
 to build/app first."""
@@ -10,7 +10,7 @@ sys.path.insert(0, str(root / "tools/ota"))
 from mark import mark
 from doctor import VERSION
 from style import write as write_style
-source = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / "examples/rain"
+source = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / "examples/hello"
 if not (source / "package.blood").is_file():
     sys.exit(f"{source} has no package.blood")
 if source.is_relative_to(root):
@@ -22,6 +22,7 @@ else:
     # Wherever the app says bone is, from here it is two folders up.
     package = root / app / "package.blood"
     text = re.sub(r'(name: "bone", source: \.Path \{ path: ")[^"]*', r"\1../../bone", package.read_text("utf-8"))
+    text = re.sub(r'(name: "sinewkit", source: \.Path \{ path: ")[^"]*', r"\1../../sinewkit", text)
     package.write_bytes(text.encode())
 
 
@@ -96,13 +97,14 @@ def parts():
     # Updates without a store bring their own calls of the internet.
     ota = bool(re.search(r"\.updates\(", code))
     # Asking the internet is a call of "http" or a picture's address. Looks of texts are fields of a style, and small sounds a single call.
-    for name, sign in (("NET", r"\.fetch\(|\.image\(|\.updates\(|\bpicture(?:_on)?:|\"http\""), ("LOOKS", r"\b(?:color_to|outline|glow):"), ("BLIP", r"\.blip\("), ("KEEP", r"\.keep_state\("),
+    for name, sign in (("NET", r"\.fetch\(|\.(?:image|art|warm)\(|\.updates\(|\bpicture(?:_on)?:|\"http\""), ("LOOKS", r"\b(?:color_to|outline|glow):"), ("BLIP", r"\.blip\("), ("KEEP", r"\.keep_state\("),
                        ("RTL", r"\.(?:rtl|is_rtl)\b|\b(?:padding|margin)_(?:start|end):")):
         out.append(f"pub const HAS_{name}: bool = " + ("true" if re.search(sign, code) else "false"))
-    # Pictures from an address. Those of the app itself, `asset:`, need none of it when the code says so in the same place.
-    sign = r'\bimage\((?!\s*"[^"]*"\s*,\s*"asset:)|\bpicture(?:_on)?:(?!\s*"asset:)'
+    # Every picture, also those of the app's assets and files, goes through the picture pipeline now.
+    sign = r'\.(?:image|art|warm)\(|\bpicture(?:_on)?:'
     out.append("pub const HAS_PIC: bool = " + ("true" if re.search(sign, code) else "false"))
     out.append(f"pub const HAS_OTA: bool = {'true' if ota else 'false'}")
+    out.append(f"pub const DEV_HTTP: bool = {'true' if os.environ.get('BONE_DEV_HTTP') == '1' else 'false'}")
     out += ota_words(info if ota else None)
     # What an update must have been made for. tools/ota_module.py makes the inside of an update, of a copy.
     has = [line for line in out if line.startswith("pub const HAS_")]
@@ -119,10 +121,10 @@ engine = parts() and not inside
 if engine:
     subprocess.run([sys.executable, root / "tools/ota/fetch.py"], check=True)
 more = '        Dep { name: "ota", source: .Path { path: "../ota" }, allow_ffi: true }\n' if engine else ""
-write("bone/package.blood", 
+write("bone/package.blood",
     'Package {\n    name: "bone"\n    version: "' + VERSION + '"\n' + ffi("bone") + "}\n")
 first = '"ota", ' if engine else ""
-write("workspace.blood", f'Workspace {{ members: ["bone", {first}"entry", "droid", "{app}"] }}\n')
+write("workspace.blood", f'Workspace {{ members: ["bone", "sinewkit", {first}"entry", "droid", "{app}"] }}\n')
 # One front door for each phone.
 for door in ("entry", "droid"):
     write(f"{door}/package.blood",

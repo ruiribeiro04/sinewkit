@@ -19,6 +19,8 @@ def write():
         out += [f"        .{v} => {n}" for n, v in enumerate(enums[e])] + ["    }", "}", ""]
         out += [f"priv fn OtaReader.{e.lower()}(mut r: OtaReader, w: Vec<u32>) -> {e} {{", "    let n = r.word(w)"]
         out += [f"    if n == {n} {{ return .{v} }}" for n, v in enumerate(enums[e])] + ["    r.bad = true", f"    .{enums[e][0]}", "}", ""]
+    # Paint and Light have no OTA encoding yet. Keep them out of the flat field list.
+    fields = [f for f in fields if f[1] not in ("Paint", "Light")]
     groups = [fields[i:i + 32] for i in range(0, len(fields), 32)]
     out += ["pub fn ota_put_style(mut w: Wire, s: Style) {"]
     for g in groups:

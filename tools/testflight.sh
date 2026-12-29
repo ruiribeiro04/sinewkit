@@ -1,10 +1,10 @@
 #!/bin/bash
 # On a Mac: signs an app and sends it to TestFlight. There is no Xcode project.
-#   TEAM=.. ASC_KEY_ID=.. ASC_ISSUER_ID=.. tools/testflight.sh examples/rain
+#   TEAM=.. ASC_KEY_ID=.. ASC_ISSUER_ID=.. tools/testflight.sh examples/hello
 # The key is a file ~/.appstoreconnect/private_keys/AuthKey_ID.p8 from App Store Connect, with the role Admin. The app needs an entry there first.
-#   tools/testflight.sh examples/rain         without TEAM: only makes build/store/NAME.xcarchive, to look at
+#   tools/testflight.sh examples/hello         without TEAM: only makes build/store/NAME.xcarchive, to look at
 set -eu
-app=$(cd "${1:-$(dirname "$0")/../examples/rain}" && pwd)   # from where you are, so it may be anywhere
+app=$(cd "${1:-$(dirname "$0")/../examples/hello}" && pwd)   # from where you are, so it may be anywhere
 cd "$(dirname "$0")/.."
 name=$(plutil -extract CFBundleExecutable raw "$app/Info.plist")
 id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")

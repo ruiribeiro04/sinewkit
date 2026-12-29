@@ -1,7 +1,0 @@
-/// What an update changes here: `look-1.txt` takes the place of this file in update 1. A real app just changes its code.
-namespace app
-
-const ACCENT: bone.Color = bone.rgb(0x6CB2FF)
-const TITLE: str = "Low tide"
-const LINE: str = "The boats lie on the sand until noon."
-const HIGH: str = "0.8 m"

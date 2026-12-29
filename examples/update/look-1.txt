@@ -1,7 +1,0 @@
-/// Update 1 of this example: `bone update publish FOLDER examples/update --with look.blood=look-1.txt`.
-namespace app
-
-const ACCENT: bone.Color = bone.rgb(0xF2B866)
-const TITLE: str = "High tide"
-const LINE: str = "The water is back, and the boats float."
-const HIGH: str = "3.4 m"

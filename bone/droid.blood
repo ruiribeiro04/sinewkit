@@ -2,6 +2,8 @@
 /// All functions run on the main thread.
 namespace bone
 
+priv const RECENTS_SHOT: Java = Java { at: 3824, on: c"android/app/Activity", name: c"setRecentsScreenshotEnabled", sig: c"(Z)V" }
+
 /// The Android view of one slot. `note` is its address for the ruler: the view, and the app's memory.
 @derive(Copy)
 priv struct Part {
@@ -32,7 +34,25 @@ priv struct Part {
     above: f32 = 0.0
     /// Who paints the letters of a text with looks.
     brush: u64 = 0
+    /// What a field was last told about its limit, autofill, tint and lines.
+    limit: u32 = 0
+    fill: u32 = 0
+    tint: u32 = 0
+    lines: i32 = -1
+    /// Hidden from a screen reader because it is only decoration.
+    quiet: bool = false
+    /// The drawable that paints the box and shadow, the shader that lights it, and the effect on it.
+    plate: u64 = 0
+    shade: u64 = 0
+    glow: u64 = 0
+    /// The blur and light last put on it.
+    haze: f32 = -1.0
+    lit: u32 = 0
 }
+
+/// A page that was taken away is seen leaving for a moment, on its way out, and then let go.
+@derive(Copy)
+priv struct Ghost { id: u64, obj: u64 }
 
 pub struct DroidHost<S, Msg> {
     /// The update that runs in the place of the compiled app, if one does.
@@ -72,8 +92,26 @@ pub struct DroidHost<S, Msg> {
     /// What was kept of an earlier run: see `View.keep_state`.
     kept: str = ""
     net: NetLine = NetLine {}
+    docs: DroidDocs = DroidDocs {}
+    stream: StreamDroid = StreamDroid {}
+    online_watch: OnlineWatch = OnlineWatch {}
+    online: Online = .Unknown
     sock: SockList = SockList {}
     ota: OtaShip = OtaShip {}
+    /// The page a screen reader was last moved to, and whether there was one yet.
+    top_page: u32 = NONE
+    page_seen: bool = false
+    /// The app is in front, and frames it asked for wait while it is not.
+    foreground: bool = true
+    frames_wanted: bool = false
+    /// Pages that are on their way out, and the slots of their children.
+    ghosts: Vec<Ghost> = []
+    ghost_ids: Vec<Id> = []
+    ghost_serial: u64 = 0
+    /// How far Android's back gesture went, and what the next layout change should animate.
+    back_progress: f32 = 0.0
+    anim_ms: f32 = 0.0
+    anim_bouncy: bool = false
 }
 
 /// News that only Android has.
@@ -85,6 +123,10 @@ pub const AT_PICK: u32 = 26
 pub const AT_PICK_ROW: u32 = 27
 pub const AT_BACK: u32 = 28
 pub const AT_WHEEL: u32 = 29
+/// Android's back gesture with its progress, a page that finished leaving, and the window coming in front.
+pub const AT_BACK_ANIM: u32 = 44
+pub const AT_GHOST: u32 = 45
+pub const AT_FOCUS_WINDOW: u32 = 46
 
 priv fn px(v: f32, scale: f32) -> i32 { (v * scale).round().to_i32() }
 
@@ -96,13 +138,14 @@ pub layer DroidRuler: Ruler needs { Vm, std.Unsafe } {
         let at = std.ffi.MutPtr.from_raw<u64>(piece + 8).read()
         let d = Droid { env: std.ffi.MutPtr.from_raw<u64>(at).read(), at }
         let scale = std.f32.from_bits(d.get(D_SCALE).to_u32())
-        // At most this wide, or as wide as it likes.
-        let wide: u64 = if room >= 20000.0 { 0 } else { 0x8000_0000 | (room * scale).round().to_u64() }
+        // At most this wide, or as wide as it likes. A box of no width is not wrapped letter by letter: its height is the height it
+        // would have if there were room, or a single word would fill the page.
+        let wide: u64 = if room <= 0.0 || room >= 20000.0 { 0 } else { 0x8000_0000 | (room * scale).round().to_u64() }
         d.run(o, MEASURE, [wide, 0])
         // The layout adds the padding itself.
         let wide_now = d.int(o, MEASURED_W, [0]) - d.int(o, PAD_L, [0]) - d.int(o, PAD_R, [0])
         let high_now = d.int(o, MEASURED_H, [0]) - d.int(o, PAD_T, [0]) - d.int(o, PAD_B, [0])
-        (std.num.min(wide_now.to_f32() / scale, room), high_now.to_f32() / scale)
+        (if room <= 0.0 { 0.0 } else { std.num.min(wide_now.to_f32() / scale, room) }, high_now.to_f32() / scale)
     }
 }
 
@@ -133,7 +176,11 @@ pub fn Droid.open(d: Droid) needs { Vm, std.Unsafe } {
     }
     d.run(me, SET_CONTENT, [root])
     d.bars_open()
+    let tree = d.obj(root, VIEW_TREE, [0])
+    if tree != 0 { d.run(tree, HEAR_FOCUS, [d.listener(c"android/view/ViewTreeObserver$$OnWindowFocusChangeListener", AT_FOCUS_WINDOW, 0)]) }
 }
+
+
 
 /// Takes the phone's back gesture only while a screen can go back. Otherwise it leaves the app, as everywhere.
 pub fn Droid.hear_back(d: Droid, on: bool) needs { Vm, std.Unsafe } {
@@ -144,7 +191,10 @@ pub fn Droid.hear_back(d: Droid, on: bool) needs { Vm, std.Unsafe } {
     let calls = d.obj(d.get(D_ACTIVITY), BACK_CALLS, [0])
     let old = d.get(D_BACK)
     if on && old == 0 {
-        let call = d.hold(d.listener(c"android/window/OnBackInvokedCallback", AT_BACK, 0))
+        // Android 14 and later let the finger drive the leaving page. The interface is reached like any other listener.
+        let animate = d.get(D_SDK) >= 34 && d.knows(c"android/window/OnBackAnimationCallback")
+        let face: std.ffi.CStr = if animate { c"android/window/OnBackAnimationCallback" } else { c"android/window/OnBackInvokedCallback" }
+        let call = d.hold(d.listener(face, if animate { AT_BACK_ANIM } else { AT_BACK }, 0))
         d.set(D_BACK, call)
         d.run(calls, ON_BACK, [0, call])
     }
@@ -164,6 +214,14 @@ pub fn Droid.later(d: Droid, kind: u32, what: u64, ms: i64) needs { Vm, std.Unsa
 pub fn DroidHost.event<S: std.Storable, Msg: std.Clone + std.Storable>(
     mut h: DroidHost<S, Msg>, what: u32, about: u64, args: u64, draw: fn(S, mut View<Msg>) -> (), on: fn(mut S, move Msg, mut Cmds<Msg>) -> (),
 ) needs { Audio, Ruler, Vm, std.Unsafe } {
+    h.event_pose(what, about, args, draw, on, .None)
+}
+
+/// The same, with the app's second function: what a fast frame changes without a drawing. Optional.
+pub fn DroidHost.event_pose<S: std.Storable, Msg: std.Clone + std.Storable>(
+    mut h: DroidHost<S, Msg>, what: u32, about: u64, args: u64, draw: fn(S, mut View<Msg>) -> (), on: fn(mut S, move Msg, mut Cmds<Msg>) -> (),
+    pose: Option<fn(S, mut Poses) -> ()>,
+) needs { Audio, Ruler, Vm, std.Unsafe } {
     let d = h.d
     let slot = (about & 0xFFFF_FFFF).to_u32()
     let w = Wire {}
@@ -171,7 +229,7 @@ pub fn DroidHost.event<S: std.Storable, Msg: std.Clone + std.Storable>(
         let news = h.night_event(what, about, args)
         if news > 1 { return }
         say_sound(mut w, news == 1)
-        h.send(move w, draw, on)
+        h.send(move w, draw, on, pose)
         return
     }
     if what == AT_LAID {
@@ -182,6 +240,7 @@ pub fn DroidHost.event<S: std.Storable, Msg: std.Clone + std.Storable>(
     if what == AT_LAYOUT {
         d.read_scale()
         if HAS_OTA && !h.started && h.far.box == 0 { h.ota_run_pick() }
+        h.online_begin()
         let env = h.read_env()
         if env.width <= 0.0 || h.started && env == h.env { return }
         if env.scale != h.env.scale {
@@ -199,13 +258,17 @@ pub fn DroidHost.event<S: std.Storable, Msg: std.Clone + std.Storable>(
         w.word(if h.started { EV_ENV } else { EV_START })
         env.write(mut w)
         if HAS_KEEP && !h.started { h.keep_begin(mut w) }
+        if (!h.started || h.fresh) && d.get(D_SDK) >= 33 {
+            // Android 13 and later can keep private writing out of the picture in the list of recent apps without forbidding screenshots.
+            d.run(d.get(D_ACTIVITY), RECENTS_SHOT, [0])
+        }
         h.started = true
         h.alarm_open(mut w)
         h.notes_look(mut w)
         h.more_look(mut w, true)
         if h.fresh {
             h.top_of_pages(mut w)
-            h.send(move w, draw, on)
+            h.send(move w, draw, on, pose)
             h.resized = true
             h.dress_all()
             h.fresh = false
@@ -221,7 +284,7 @@ pub fn DroidHost.event<S: std.Storable, Msg: std.Clone + std.Storable>(
     } else if what == AT_PULL {
         // The finger is on a scroll view itself. It scrolls only when this is not taken for something else.
         let e = d.item(args, 1)
-        let node = h.nodes[slot.to_u64()]
+        let node = h.node_of(slot.to_u64())
         if d.first_finger(e) { h.grip = TELL_FREE }
         if h.grip == TELL_FREE && h.tug(mut w, slot, e) {
             d.set(D_PULL, 1)
@@ -237,10 +300,31 @@ pub fn DroidHost.event<S: std.Storable, Msg: std.Clone + std.Storable>(
         w.word(EV_BACK)
     } else if what == AT_RESUME {
         h.night_wake()
-        w.word(EV_REDRAW)
+        let env = h.read_env()
+        if env != h.env {
+            h.env = env
+            w.word(EV_ENV)
+            env.write(mut w)
+        } else {
+            w.word(EV_REDRAW)
+        }
+        w.word(EV_FRONT)
         h.alarm_answer(mut w)
         h.notes_look(mut w)
         h.more_look(mut w, false)
+    } else if what == AT_AWAY {
+        w.word(EV_AWAY)
+    } else if what == AT_ONLINE {
+        h.online = d.online_what(args)
+        let env = h.read_env()
+        if !h.started || env == h.env { return }
+        h.env = env
+        w.word(EV_ENV)
+        env.write(mut w)
+    } else if what == AT_STREAM {
+        h.stream_event(mut w, about)
+    } else if what == AT_DOCS_DONE {
+        h.docs_done(mut w, about)
     } else if what == AT_ALARM {
         h.alarm_look(mut w)
     } else if what == AT_SLIDE {
@@ -258,6 +342,8 @@ pub fn DroidHost.event<S: std.Storable, Msg: std.Clone + std.Storable>(
         w.word(slot)
     } else if what == AT_FRAME {
         h.waiting = false
+        if !h.foreground { return }
+        h.frames_wanted = false
         let now = d.still_long(UPTIME, [0]).to_f64()
         let ms = if h.last > 0.0 { now - h.last } else { 16.0 }
         h.last = now
@@ -279,6 +365,32 @@ pub fn DroidHost.event<S: std.Storable, Msg: std.Clone + std.Storable>(
         say_reply(mut w, slot, true, if what == AT_PICK { (about >> 32).to_u32() } else { d.int(d.item(args, 1), NUMBER, [0]).to_u32() }, "")
     } else if what == AT_BACK {
         w.word(EV_BACK)
+    } else if what == AT_ACTION {
+        view_action(mut w, (about & 0xFFFF_FFFF).to_u32(), (about >> 32).to_u32())
+    } else if what == AT_HIT {
+        let target = h.hit_test(slot, args)
+        if target != NONE { press_news(mut w, target) }
+    } else if what == AT_BACK_ANIM {
+        if about == 1 || about == 2 {
+            let ev = d.item(args, 0)
+            let progress = if ev != 0 { d.float(ev, BACK_PROGRESS, [0]) } else { 0.0 }
+            h.back_progress = progress
+            w.word(EV_BACK_IN)
+            w.num(progress)
+        } else if about == 3 {
+            w.word(EV_BACK)
+        } else if about == 4 {
+            h.back_progress = 0.0
+            w.word(EV_BACK_CANCEL)
+        }
+    } else if what == AT_GHOST {
+        h.ghost_done(about)
+    } else if what == AT_FOCUS_WINDOW {
+        let front = d.yes(d.item(args, 0), TRUTH, [0])
+        h.foreground = front
+        if !front { h.waiting = false }
+        w.word(EV_FOREGROUND)
+        w.word(if front { 1 } else { 0 })
     } else if what >= AT_RESULT {
         if !h.more_event(mut w, what, about, args) { return }
     } else if what == AT_DONE {
@@ -297,25 +409,43 @@ pub fn DroidHost.event<S: std.Storable, Msg: std.Clone + std.Storable>(
         say_reply(mut w, j.token.to_u32(), j.status > 0, j.status.to_u32(), d.str(j.result))
         d.end_job(about)
     }
-    h.send(move w, draw, on)
+    h.send(move w, draw, on, pose)
     if what == AT_PULL && h.grip != TELL_FREE && d.int(d.item(args, 1), ACTION, [0]) == 2 { d.set(D_PULL, 1) }
     if what == AT_FRAME && !h.waiting { h.last = 0.0 }
+    if what == AT_FOCUS_WINDOW { h.frame_next() }
     d.keep_focus()
 }
 
 priv fn DroidHost.send<S: std.Storable, Msg: std.Clone + std.Storable>(
     mut h: DroidHost<S, Msg>, move news: Wire, draw: fn(S, mut View<Msg>) -> (), on: fn(mut S, move Msg, mut Cmds<Msg>) -> (),
+    pose: Option<fn(S, mut Poses) -> ()>,
 ) needs { Audio, Ruler, Vm, std.Unsafe } {
     let w = move news
     let turns: u32 = 0
     while !w.words.is_empty() && turns < 8 {
         turns += 1
         let now = h.d.still_long(CLOCK, [0])
-        if HAS_OTA { h.ota_run_step(w, now, draw, on) } else { h.app.step(w.stamped(now.to_i64(), h.d.zone_word(now)).view_of(), draw, on) }
+        if HAS_OTA { h.ota_run_step(w, now, draw, on) } else { h.app.step_with(w.stamped(now.to_i64(), h.d.zone_word(now)).view_of(), draw, on, pose) }
         h.replies.words.clear()
         h.apply()
         w = std.mem.replace(mut h.replies, Wire {})
     }
+}
+
+/// The phone's animator scale is 0 when the person asked for less motion, including "Remove animations".
+priv fn Droid.reduced_motion(d: Droid) -> bool needs { Vm, std.Unsafe } {
+    let resolver = d.obj(d.get(D_ACTIVITY), GET_RESOLVER, [0])
+    if resolver == 0 { return false }
+    let held = d.still(SETTING_TEXT, [resolver, d.words("animator_duration_scale")])
+    if held == 0 { return false }
+    let text = d.str(held)
+    let digit = false
+    let any = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= '0' && c <= '9' { digit = true; if c != '0' { any = true } } else if c == '.' { } else if c == ' ' || c == '-' { } else { break }
+    }
+    digit && !any
 }
 
 priv fn DroidHost.read_env<S, Msg>(h: DroidHost<S, Msg>) -> Env needs { Vm, std.Unsafe } {
@@ -340,7 +470,9 @@ priv fn DroidHost.read_env<S, Msg>(h: DroidHost<S, Msg>) -> Env needs { Vm, std.
         full_day: d.full_day()
         // The direction of the phone's language, 1 when from the right.
         rtl: HAS_RTL && d.int(config, RTL_PHONE, [0]) == 1
+        reduce_motion: d.reduced_motion()
         update: if HAS_OTA { h.far.number } else { 0 }
+        online: h.online
     }
 }
 
@@ -350,15 +482,20 @@ priv fn DroidHost.touch<S, Msg>(h: DroidHost<S, Msg>, mut w: Wire, slot: u32, e:
     let lift = act == 1 || act == 6
     let all = d.int(e, FINGERS, [0])
     let down = if act == 3 { 0 } else if lift { all - 1 } else { all }
+    // How long the news waited for a busy app, in milliseconds: the speed of a finger is in its own time.
+    let late = std.num.max(d.still_long(UPTIME, [0]).to_i64() - d.long(e, HAPPENED, [0]), 0)
     // A move is about all fingers, everything else about one.
     let first = if act == 2 { 0 } else { d.int(e, ACTION_INDEX, [0]) }
     let last = if act == 2 { all } else { first + 1 }
-    let node = h.nodes[slot.to_u64()]
+    let node = h.node_of(slot.to_u64())
     for i in first..last {
         let (x, y) = h.finger_at(e, i, node)
-        view_moved(mut w, if act == 0 || act == 5 { E_TOUCH_START } else if act == 2 { E_TOUCH_MOVE } else if lift { E_TOUCH_END } else { E_TOUCH_CANCEL }, slot, [down.to_f64(), d.int(e, FINGER, [ji(i)]).to_f64(), x, y])
+        view_moved(mut w, if act == 0 || act == 5 { E_TOUCH_START } else if act == 2 { E_TOUCH_MOVE } else if lift { E_TOUCH_END } else { E_TOUCH_CANCEL }, slot, [down.to_f64(), d.int(e, FINGER, [ji(i)]).to_f64(), x, y, late.to_f64()])
     }
 }
+
+/// Where a view stands in the tree. NONE when it left the page: Android still tells of a finger that was on it.
+pub fn DroidHost.node_of<S, Msg>(h: DroidHost<S, Msg>, slot: u64) -> u32 { if slot < h.nodes.len() { h.nodes[slot] } else { NONE } }
 
 priv fn DroidHost.apply<S: std.Storable, Msg: std.Clone + std.Storable>(mut h: DroidHost<S, Msg>) needs { Audio, Ruler, Vm, std.Unsafe } {
     let w = std.mem.take(mut h.app.out.words)
@@ -368,6 +505,9 @@ priv fn DroidHost.apply<S: std.Storable, Msg: std.Clone + std.Storable>(mut h: D
     let c = Cut {}
     let drawn = false
     let frames = false
+    // A view is measured where the new page puts it, so only once the page is laid out.
+    let measures: Vec<u32> = []
+    let fails = h.d.fails()
     while c.change(w) is .Some(change) {
         match move change {
             .Make { slot, view, kids } => {
@@ -392,31 +532,118 @@ priv fn DroidHost.apply<S: std.Storable, Msg: std.Clone + std.Storable>(mut h: D
             .Frame => { frames = true }
             .Call { token, module, method, args } => h.call(token, module, method, args)
             .Back { on } => h.d.hear_back(on)
-            .Measure { slot } => h.measure(slot)
-            .Cancel { token } => h.net_cancel(token)
+            .Measure { slot } => measures.push(slot)
+            .Cancel { token } => { h.net_cancel(token); h.stream_cancel(token) }
+            .Pose { slot, pose } => h.pose_now(slot, pose)
             .Pass => {}
         }
+        if c.anim_ms > 0.0 {
+            h.anim_ms = c.anim_ms
+            h.anim_bouncy = c.anim_bouncy
+            c.anim_ms = 0.0
+        }
     }
-    if frames && !h.waiting {
-        h.waiting = true
-        h.d.run(h.d.still(CHOREO, [0]), NEXT_FRAME, [h.d.listener(c"android/view/Choreographer$$FrameCallback", AT_FRAME, 0)])
+    // A property that failed is not lost: every view is dressed once more, and a site that keeps failing only logs once.
+    if h.d.fails() != fails {
+        for i in 0..h.parts.len() {
+            h.parts[i].changed = true
+            h.parts[i].does = CHANGE_REST
+            h.parts[i].frame = Frame { w: -1.0 }
+        }
+        h.resized = true
+        h.dress_all()
+    }
+    if measures.len() > 0 && h.resized { h.dress_all() }
+    for slot in measures { h.measure(slot) }
+    h.ghost_ids.clear()
+    if frames { h.frames_wanted = true }
+    h.frame_next()
+}
+
+/// Android draws the next frame when one was asked for and the app is in front.
+priv fn DroidHost.frame_next<S, Msg>(mut h: DroidHost<S, Msg>) needs { Vm, std.Unsafe } {
+    if !h.foreground || h.waiting || !h.frames_wanted { return }
+    h.waiting = true
+    h.d.run(h.d.still(CHOREO, [0]), NEXT_FRAME, [h.d.listener(c"android/view/Choreographer$$FrameCallback", AT_FRAME, 0)])
+}
+
+/// Puts a pose straight onto an Android view: no tree diff and no layout.
+priv fn DroidHost.pose_now<S, Msg>(mut h: DroidHost<S, Msg>, slot: u64, p: Pose) needs { Vm, std.Unsafe } {
+    if slot >= h.parts.len() { return }
+    let part = h.parts[slot]
+    if part.obj == 0 || part.view == V_RAW_TEXT || part.view == V_SPAN || is_shape(part.view) { return }
+    let i = h.node_of(slot)
+    let s = if i != NONE && i.to_u64() < h.app.view.tree.nodes.len() { h.app.view.tree.nodes[i.to_u64()].style } else { Style {} }
+    let posed = s.posed(p)
+    h.d.place_moves(part.obj, posed, h.env.scale)
+    if light_map(p.light).on() || part.lit != 0 { h.dress_light(part.obj, slot, posed) }
+    if part.hidden != p.hidden {
+        h.d.run(part.obj, SET_SEEN, [ji(if p.hidden { 4 } else { 0 })])
+        h.parts[slot].hidden = p.hidden
     }
 }
 
+/// From a node's inside to the page, with the moves, scales and turns of it and everything around it. Scrolling counts,
+/// and a turn out of the page does not: its parent's rectangle is enough for touches.
+pub fn DroidHost.node_affine<S, Msg>(h: DroidHost<S, Msg>, node: u32) -> Affine needs { Vm, std.Unsafe } {
+    let t = h.app.view.tree
+    let frames = h.layout.frames
+    let total = Affine {}
+    let first = true
+    let at = node
+    while at != NONE {
+        let i = at.to_u64()
+        if i >= frames.len() || i >= t.nodes.len() { break }
+        let f = frames[i]
+        let s = t.nodes[i].style
+        let step = Affine.turned(f.x + s.move_x, f.y + s.move_y, s.scale, s.rotate, f.w, f.h)
+        let p = t.nodes[i].parent
+        if p != NONE {
+            let pv = t.nodes[p.to_u64()].view
+            if pv == V_SCROLL || pv == V_HSCROLL_ANDROID {
+                let ps = t.nodes[p.to_u64()].slot
+                if ps != NONE && ps.to_u64() < h.parts.len() && h.parts[ps.to_u64()].obj != 0 {
+                    let k = h.env.scale
+                    step.tx -= h.d.int(h.parts[ps.to_u64()].obj, SCROLL_X, [0]).to_f32() / k
+                    step.ty -= h.d.int(h.parts[ps.to_u64()].obj, SCROLL_Y, [0]).to_f32() / k
+                }
+            }
+        }
+        if first { total = step; first = false } else { total = step.after(total) }
+        at = p
+    }
+    total
+}
+
 priv fn DroidHost.measure<S, Msg>(mut h: DroidHost<S, Msg>, slot: u32) needs { Vm, std.Unsafe } {
-    let i = h.nodes[slot.to_u64()]
+    let i = h.node_of(slot.to_u64())
     if i == NONE { return }
-    let o = h.parts[slot.to_u64()].obj
     let f = h.layout.frames[i.to_u64()]
-    let spot = h.d.ints([0, 0])
-    h.d.run(o, ON_SCREEN, [spot])
-    let (x, y) = h.d.two(spot)
+    let m = h.node_affine(i)
+    let (x1, y1) = m.map(0.0, 0.0)
+    let (x2, y2) = m.map(f.w, 0.0)
+    let (x3, y3) = m.map(f.w, f.h)
+    let (x4, y4) = m.map(0.0, f.h)
+    let x = std.num.min(std.num.min(x1, x2), std.num.min(x3, x4))
+    let y = std.num.min(std.num.min(y1, y2), std.num.min(y3, y4))
+    let w = std.num.max(std.num.max(x1, x2), std.num.max(x3, x4)) - x
+    let hh = std.num.max(std.num.max(y1, y2), std.num.max(y3, y4)) - y
     h.replies.word(EV_RECT)
     h.replies.word(slot)
-    h.replies.num(x.to_f32() / h.env.scale)
-    h.replies.num(y.to_f32() / h.env.scale)
-    h.replies.num(f.w)
-    h.replies.num(f.h)
+    h.replies.num(x)
+    h.replies.num(y)
+    h.replies.num(w)
+    h.replies.num(hh)
+    // Inside the view, for a drag that follows what is seen.
+    let inv = m.invert()
+    h.replies.word(EV_HIT)
+    h.replies.word(slot)
+    h.replies.num(inv.a)
+    h.replies.num(inv.b)
+    h.replies.num(inv.c)
+    h.replies.num(inv.d)
+    h.replies.num(inv.tx)
+    h.replies.num(inv.ty)
 }
 
 pub fn DroidHost.make<S, Msg>(mut h: DroidHost<S, Msg>, slot: u64, view: u32) needs { Vm, std.Unsafe } {
@@ -493,7 +720,7 @@ priv fn DroidHost.adopt<S, Msg>(mut h: DroidHost<S, Msg>, slot: u64, kids: Vec<u
         loop {
             let there = d.obj(o, CHILD_AT, [ji(place)])
             if there == 0 || d.same(there, list[i]) || h.parts[slot].ball != 0 && d.same(there, h.parts[slot].ball) { break }
-            let stays = false
+            let stays = h.is_ghost(there) || h.will_ghost_obj(there)
             for one in list { if d.same(there, one) { stays = true } }
             if stays { break }
             d.run(o, REMOVE, [there])
@@ -502,16 +729,121 @@ priv fn DroidHost.adopt<S, Msg>(mut h: DroidHost<S, Msg>, slot: u64, kids: Vec<u
     }
 }
 
+/// Whether a view that is about to leave its parent is a page that will be seen leaving.
+priv fn DroidHost.will_ghost_obj<S, Msg>(h: DroidHost<S, Msg>, obj: u64) -> bool {
+    if h.env.reduce_motion { return false }
+    let old = h.app.spare.tree
+    for i in 0..h.parts.len() {
+        if h.parts[i].obj != obj { continue }
+        let at = old.find_slot(i.to_u32())
+        if at == NONE { return false }
+        let n = old.nodes[at.to_u64()]
+        return n.flags & F_SCREEN != 0 && n.arrival() != ARRIVE_NONE
+    }
+    false
+}
+
+priv fn DroidHost.is_ghost<S, Msg>(h: DroidHost<S, Msg>, obj: u64) -> bool {
+    for g in h.ghosts { if g.obj == obj { return true } }
+    false
+}
+
+priv fn DroidHost.ghost_done<S, Msg>(mut h: DroidHost<S, Msg>, id: u64) needs { Vm, std.Unsafe } {
+    for i in 0..h.ghosts.len() {
+        if h.ghosts[i].id != id { continue }
+        let g = h.ghosts[i]
+        let kept: Vec<Ghost> = []
+        for k in 0..h.ghosts.len() { if k != i { kept.push(h.ghosts[k]) } }
+        h.ghosts = move kept
+        let parent = h.d.obj(g.obj, PARENT, [0])
+        if parent != 0 { h.d.run(parent, REMOVE, [g.obj]) }
+        h.d.let_go(g.obj)
+        return
+    }
+}
+
+/// Whether an old node is inside a page that is leaving.
+priv fn DroidHost.in_ghost<S, Msg>(h: DroidHost<S, Msg>, old: Tree, node: u32) -> bool {
+    let at = node
+    while at != NONE {
+        let id = old.nodes[at.to_u64()].id
+        for g in h.ghost_ids { if g == id { return true } }
+        at = old.nodes[at.to_u64()].parent
+    }
+    false
+}
+
 priv fn DroidHost.drop<S, Msg>(mut h: DroidHost<S, Msg>, slot: u64) needs { Vm, std.Unsafe } {
     let p = h.parts[slot]
+    if p.obj != 0 {
+        let old = h.app.spare.tree
+        let at = old.find_slot(slot.to_u32())
+        if at != NONE {
+            let node = old.nodes[at.to_u64()]
+            // A field that goes takes its keyboard with it. Android would leave it standing over the page below.
+            if p.view == V_INPUT_ANDROID && node.id == h.app.view.focus {
+                h.app.view.focus = Id {}
+                let keys = h.d.obj(h.d.get(D_ACTIVITY), SERVICE, [h.d.words("input_method")])
+                let _ = h.d.yes(keys, KEYS_HIDE, [h.d.obj(p.obj, TOKEN, [0]), 0])
+            }
+            let screen = node.flags & F_SCREEN != 0
+            if screen && !h.env.reduce_motion && node.arrival() != ARRIVE_NONE {
+                let parent = node.parent
+                let stays = parent != NONE && h.app.view.tree.find(old.nodes[parent.to_u64()].id) != NONE
+                let code = node.arrival()
+                if stays {
+                    h.ghost_ids.push(node.id)
+                    h.start_ghost(p, code)
+                    h.parts[slot] = Part {}
+                    h.d.let_extras(p)
+                    return
+                }
+            }
+            if !screen && h.in_ghost(old, at) {
+                if is_more(p.view) { h.more_drop(p.obj, slot, p.view) }
+                h.parts[slot] = Part {}
+                // The page on its way out keeps its views itself, so ours to them ends here.
+                h.d.let_go(p.obj)
+                h.d.let_extras(p)
+                return
+            }
+        }
+    }
     if p.obj != 0 && is_more(p.view) { h.more_drop(p.obj, slot, p.view) }
     h.parts[slot] = Part {}
     if p.obj == 0 { return }
     h.d.run(h.d.obj(p.obj, PARENT, [0]), REMOVE, [p.obj])
     h.d.let_go(p.obj)
-    h.d.let_go(p.ball)
-    h.d.let_go(p.brush)
+    h.d.let_extras(p)
+}
+
+/// Everything a view had beside itself. One place, so that nothing new is forgotten on one of the ways out.
+priv fn Droid.let_extras(d: Droid, p: Part) needs { Vm, std.Unsafe } {
+    for o in [p.ball, p.brush, p.plate, p.shade, p.glow] { d.let_go(o) }
     Vm.give_back(p.note)
+}
+
+/// Lets a page that was removed glide out of the way from where it stands.
+priv fn DroidHost.start_ghost<S, Msg>(mut h: DroidHost<S, Msg>, p: Part, code: u32) needs { Vm, std.Unsafe } {
+    let d = h.d
+    let k = h.env.scale
+    let anim = d.obj(p.obj, MOVE_BY, [0])
+    if anim == 0 {
+        d.run(d.obj(p.obj, PARENT, [0]), REMOVE, [p.obj])
+        d.let_go(p.obj)
+        return
+    }
+    if code == ARRIVE_SLIDE { let _ = d.obj(anim, MOVE_X, [jf(h.env.width * k)]) }
+    if code == ARRIVE_RISE { let _ = d.obj(anim, MOVE_Y, [jf(h.env.height * k)]) }
+    let _ = d.obj(anim, MOVE_ALPHA, [jf(0.0)])
+    let was = h.back_progress
+    h.back_progress = 0.0
+    let ms = if was > 0.0 { std.num.max(80.0, (1.0 - was) * 240.0) } else { 240.0 }
+    let _ = d.obj(anim, MOVE_TIME, [ms.to_i64().to_u64()])
+    h.ghost_serial += 1
+    let _ = d.obj(anim, MOVE_END, [d.listener(c"java/lang/Runnable", AT_GHOST, h.ghost_serial)])
+    d.run(anim, MOVE_START, [0])
+    h.ghosts.push(Ghost { id: h.ghost_serial, obj: p.obj })
 }
 
 priv fn DroidHost.dress_all<S, Msg>(mut h: DroidHost<S, Msg>) needs { Audio, Ruler, Vm, std.Unsafe } {
@@ -524,12 +856,18 @@ priv fn DroidHost.dress_all<S, Msg>(mut h: DroidHost<S, Msg>) needs { Audio, Rul
         h.layout.pieces.push(h.parts[slot].note)
         if h.parts[slot].changed {
             h.parts[slot].changed = false
-            if h.parts[slot].obj != 0 { h.dress(i, slot) }
+            if h.parts[slot].obj != 0 {
+                h.d.sub_frame()
+                h.dress(i, slot)
+                h.d.end_frame()
+            }
         }
     }
     let resized = h.resized
     h.resized = false
-    if resized { if HAS_RTL { h.layout.rtl_run(mut h.app.view.tree, h.env.width, h.env.height) } else { h.layout.run(h.app.view.tree, h.env.width, h.env.height) } }
+    // The keyboard takes room from the page, as adjustResize would; edge to edge keeps the window full screen.
+    let room_h = std.num.max(0.0, h.env.height - h.env.keyboard)
+    if resized { if HAS_RTL { h.layout.rtl_run(mut h.app.view.tree, h.env.width, room_h) } else { h.layout.run(h.app.view.tree, h.env.width, room_h) } }
     if resized && h.app.view.learn(h.layout) { h.replies.word(EV_REDRAW) }
     if HAS_OTA && resized && h.far.box != 0 { h.far.learn(h.app.view.tree, h.layout, mut h.replies) }
     for i in 0..n {
@@ -537,8 +875,10 @@ priv fn DroidHost.dress_all<S, Msg>(mut h: DroidHost<S, Msg>) needs { Audio, Rul
         let o = h.parts[slot].obj
         let f = h.layout.frames[i]
         if HAS_PIC && h.parts[slot].view == V_IMAGE { h.pic_fit(i, slot, f) }
+        h.d.sub_frame()
+        h.draw_plate(i, slot, f)
         h.draw_ink(i, slot, f)
-        if !resized || o == 0 { continue }
+        if !resized || o == 0 { h.d.end_frame(); continue }
         let measured = h.parts[slot].measured
         h.parts[slot].measured = false
         if f == h.parts[slot].frame && !measured { continue }
@@ -548,10 +888,27 @@ priv fn DroidHost.dress_all<S, Msg>(mut h: DroidHost<S, Msg>) needs { Audio, Rul
         // Letters need all the room they asked for, or the last one moves to a new line.
         let least = if is_measured(h.parts[slot].view) { (f.w * k - 0.01).ceil().to_i32() } else { 0 }
         if f != h.parts[slot].frame {
+            let was = h.parts[slot].frame
             h.parts[slot].frame = f
             let place = d.make(NEW_PLACE, [ji(std.num.max(px(f.x + f.w, k) - x, least)), ji(px(f.y + f.h, k) - y), ji(51)])
             d.run(place, SET_MARGINS, [ji(x), ji(y), 0, 0])
             d.run(o, SET_PLACE, [place])
+            // A change of layout is seen on its way when the app asked for it.
+            if h.anim_ms > 0.0 && !h.env.reduce_motion && was.w > 0.0 && was.h > 0.0 && (was.x != f.x || was.y != f.y) {
+                let s = h.app.view.tree.nodes[i].style
+                d.run(o, SET_MOVE_X, [jf((was.x - f.x + s.move_x) * k)])
+                d.run(o, SET_MOVE_Y, [jf((was.y - f.y + s.move_y) * k)])
+                let anim = d.obj(o, MOVE_BY, [0])
+                if anim != 0 {
+                    let _ = d.obj(anim, MOVE_X, [jf(s.move_x * k)])
+                    let _ = d.obj(anim, MOVE_Y, [jf(s.move_y * k)])
+                    let _ = d.obj(anim, MOVE_TIME, [h.anim_ms.to_i64().to_u64()])
+                    if h.anim_bouncy {
+                        let over = d.make(NEW_OVERSHOOT, [jf(1.2)])
+                        if over != 0 { let _ = d.obj(anim, MOVE_INTERP, [over]) }
+                    }
+                }
+            }
         }
         if measured { d.run(o, FORGET_SIZE, [0]) }
         // At once, because Android's own pass does not always come, for one while a wheel turns. Centred letters would stay at the left.
@@ -566,9 +923,67 @@ priv fn DroidHost.dress_all<S, Msg>(mut h: DroidHost<S, Msg>) needs { Audio, Rul
             // Also at once: Android scrolls no further than the page is high.
             d.run(o, SET_BOTTOM, [ji(px(f.y + f.h, k))])
         }
+        h.d.end_frame()
     }
+    h.anim_ms = 0.0
+    h.anim_bouncy = false
     h.speak_top()
     h.speak_around()
+    h.focus_page()
+    if h.env.keyboard > 0.0 { h.d.scroll_to_focus() }
+}
+
+/// A touch on the content of a scroll view: when it lands near a small button, within 48 points of its middle, the button is pressed.
+/// The finger never notices, and the button keeps its looks.
+priv fn DroidHost.hit_test<S, Msg>(mut h: DroidHost<S, Msg>, slot: u32, args: u64) -> u32 needs { Vm, std.Unsafe } {
+    let d = h.d
+    let e = d.item(args, 1)
+    if e == 0 || d.int(e, ACTION, [0]) != 0 { return NONE }
+    let k = h.env.scale
+    let x = d.float(e, RAW_X, [0]) / k
+    let y = d.float(e, RAW_Y, [0]) / k
+    hit_target(h.app.view.tree, h.layout.frames, h.app.view.scrolls, x, y)
+}
+
+/// Moves a screen reader to a page or sheet that just opened, or to the one that comes back when it closes.
+priv fn DroidHost.focus_page<S, Msg>(mut h: DroidHost<S, Msg>) needs { Vm, std.Unsafe } {
+    let (top, count) = h.app.view.tree.top_page()
+    let slot = if top == NONE { NONE } else { h.app.view.tree.nodes[top.to_u64()].slot }
+    if slot == h.top_page { return }
+    let was = h.top_page
+    h.top_page = slot
+    if !h.page_seen {
+        h.page_seen = true
+        return
+    }
+    if slot == NONE || count == 0 { return }
+    let o = h.parts[slot.to_u64()].obj
+    if o == 0 { return }
+    let d = h.d
+    // A field inside the new page that asked for focus keeps it.
+    let now = d.obj(d.get(D_ROOT), FIND_FOCUS, [0])
+    let inside = now != 0 && now != o && h.under(now, o)
+    if !inside {
+        // In touch mode a view takes focus only when it asks for it in touch mode too.
+        d.run(o, FOCUSABLE, [jb(true)])
+        let _ = d.yes(o, FOCUS, [0])
+    }
+    // A screen reader hears that the window changed, also when focus stayed inside it.
+    if was != NONE || now != 0 { d.run(o, SEND_EVENT, [ji(32)]) }
+}
+
+priv fn DroidHost.under<S, Msg>(h: DroidHost<S, Msg>, view: u64, above: u64) -> bool needs { Vm, std.Unsafe } {
+    let d = h.d
+    let at = view
+    let i: u32 = 0
+    while at != 0 && i < 64 {
+        if d.same(at, above) { return true }
+        // Above our root Android ends with a parent that is no view. To ask it as if it were one ends the app.
+        if d.same(at, d.get(D_ROOT)) { return false }
+        at = d.obj(at, PARENT, [0])
+        i += 1
+    }
+    false
 }
 
 priv fn or(v: f32, other: f32) -> f32 { if v == UNSET { other } else { v } }
@@ -579,39 +994,32 @@ priv fn argb(c: Color) -> u64 { c.argb.to_u64() }
 priv fn Droid.place_moves(d: Droid, o: u64, s: Style, k: f32) needs { Vm, std.Unsafe } {
     d.run(o, SET_ALPHA, [jf(or(s.opacity, 1.0))])
     d.run(o, SET_ROTATE, [jf(s.rotate)])
+    d.run(o, SET_ROTATE_X, [jf(s.rotate_x)])
+    d.run(o, SET_ROTATE_Y, [jf(s.rotate_y)])
     d.run(o, SET_SCALE_X, [jf(s.scale)])
     d.run(o, SET_SCALE_Y, [jf(s.scale)])
     d.run(o, SET_MOVE_X, [jf(s.move_x * k)])
     d.run(o, SET_MOVE_Y, [jf(s.move_y * k)])
+    // Android divides this by the dots per inch and takes 72 pixels for each inch, so what it calls a distance in pixels is not one. This
+    // puts the eye `camera` points away on every density.
+    d.run(o, SET_CAMERA, [jf((if s.camera > 0.0 { s.camera } else { 1280.0 }) * k * k * (160.0 / 72.0))])
 }
 
-/// Colours, corners, edge and shadow.
+/// Corners, clipping and height. The box itself is painted into a cached picture once its size is known: see `draw_plate`.
 priv fn DroidHost.dress_box<S, Msg>(h: DroidHost<S, Msg>, o: u64, slot: u64, s: Style) needs { Vm, std.Unsafe } {
     let d = h.d
-    let k = h.env.scale
     let view = h.parts[slot].view
     if view != V_SLIDER && !is_wheel(view) && view != V_SWITCH_ANDROID && view != V_SPINNER_ANDROID {
-        let border = if s.has_edges() { 0.0 } else { or(s.border_width, 0.0) }
-        if s.background.argb != 0 || s.gradient_to.argb != 0 || border > 0.0 || s.is_round() {
-            let shape = d.make(NEW_SHAPE, [0])
-            if s.gradient_to.argb != 0 {
-                d.run(shape, SHAPE_ANGLE, [d.constant(c"android/graphics/drawable/GradientDrawable$$Orientation", direction(s.gradient_angle), c"Landroid/graphics/drawable/GradientDrawable$$Orientation;")])
-                d.run(shape, SHAPE_COLORS, [d.ints([s.background.argb.to_i32(), s.gradient_to.argb.to_i32()])])
-            } else {
-                d.run(shape, SHAPE_COLOR, [argb(s.background)])
-            }
-            d.round(shape, s, k)
-            if border > 0.0 { d.run(shape, SHAPE_STROKE, [ji(px(border, k)), argb(s.border_color)]) }
-            d.run(o, SET_BACK, [shape])
-        } else {
-            d.run(o, SET_BACK, [0])
-        }
         let clips = view == V_SCROLL || view == V_HSCROLL_ANDROID || s.overflow is .Hidden
+        // The outline clips to the box's bounds and corners without cutting child shadows at the padding.
         d.run(o, SET_CLIP, [jb(clips)])
-        if view != V_TEXT && view != V_INPUT_ANDROID && view != V_IMAGE { d.run(o, CLIP_CHILDREN, [jb(clips)]) }
+        if view != V_TEXT && view != V_INPUT_ANDROID && view != V_IMAGE {
+            d.run(o, CLIP_CHILDREN, [jb(false)])
+            d.run(o, P_CLIP_PADDING, [0])
+        }
     }
-    d.run(o, SET_ELEVATION, [jf(if s.shadow_color.argb != 0 { s.shadow_blur * k / 2.0 } else { 0.0 })])
-    if s.shadow_color.argb != 0 { d.run(o, SET_SHADOW, [argb(s.shadow_color)]) }
+    // The shadow is painted by the box, not by height, which has no offset and only one grey.
+    d.run(o, SET_ELEVATION, [jf(0.0)])
 }
 
 priv fn DroidHost.dress<S, Msg>(mut h: DroidHost<S, Msg>, i: u64, slot: u64) needs { Vm, std.Unsafe } {
@@ -629,6 +1037,7 @@ priv fn DroidHost.dress<S, Msg>(mut h: DroidHost<S, Msg>, i: u64, slot: u64) nee
             h.dress_box(o, slot, s)
             h.parts[slot].stale = true
         }
+        if does & CHANGE_LIGHT != 0 { h.dress_light(o, slot, s) }
         if does & CHANGE_INSIDE != 0 {
             h.layout.forget(slot)
             h.parts[slot].stale = true
@@ -646,9 +1055,10 @@ priv fn DroidHost.dress<S, Msg>(mut h: DroidHost<S, Msg>, i: u64, slot: u64) nee
     h.layout.forget(slot)
     h.parts[slot].stale = true
     h.dress_box(o, slot, s)
+    h.dress_light(o, slot, s)
     d.place_moves(o, s, k)
-    // A page keeps touches away from the page below it.
-    if h.app.view.tree.nodes[i].flags & F_SCREEN != 0 { d.run(o, SET_CLICKABLE, [1]) }
+    // A page, and a sheet's shade, keep touches away from what lies below them.
+    if h.app.view.tree.nodes[i].flags & (F_SCREEN | F_SWALLOW) != 0 { d.run(o, SET_CLICKABLE, [1]) }
     h.voice(o, i, slot)
     let press = h.app.view.tree.nodes[i].flags & F_PRESS != 0
     if (press || h.app.view.tree.nodes[i].wants != 0) && !h.parts[slot].hears {
@@ -693,6 +1103,13 @@ priv fn DroidHost.dress<S, Msg>(mut h: DroidHost<S, Msg>, i: u64, slot: u64) nee
         if tint != 0 { d.run(o, SPIN_TINT, [d.still(ONE_COLOR, [tint.to_u64()])]) }
     }
     if view == V_REFRESH_ANDROID { h.dress_refresh(slot, node) }
+    if view == V_VIEW && !h.parts[slot].hears {
+        let up = h.app.view.tree.nodes[i].parent
+        if up != NONE && h.app.view.tree.nodes[up.to_u64()].view == V_SCROLL {
+            h.parts[slot].hears = true
+            d.run(o, ON_TOUCH, [d.listener(c"android/view/View$$OnTouchListener", AT_HIT, slot)])
+        }
+    }
     if (view == V_SCROLL || view == V_HSCROLL_ANDROID) && !h.parts[slot].hears && h.app.view.tree.attr_true(node, K_NESTED_SCROLL_ENABLED) {
         h.parts[slot].hears = true
         d.run(o, ON_TOUCH, [d.listener(c"android/view/View$$OnTouchListener", AT_PULL, slot)])
@@ -779,12 +1196,14 @@ priv fn DroidHost.dress_field<S, Msg>(mut h: DroidHost<S, Msg>, o: u64, slot: u6
         _ => 0
     }
     let fresh = h.parts[slot].told == 0
-    // A keyboard that is open would restart, so it is told only what is new.
-    let told = (1 + kind.to_u32().to_u64()) << 8 | button.to_u32().to_u64()
+    let secure = t.attr_true(node, K_SECURE_TEXT_ENTRY)
+    // A keyboard that is open would restart, so it is told only what is new. Private text asks the keyboard not to learn from it.
+    let private_text = secure || t.attr_true(node, K_NO_PERSONALIZED_LEARNING)
+    let told = (1 + kind.to_u32().to_u64()) << 8 | button.to_u32().to_u64() | (if private_text { 1u64 << 24 } else { 0u64 })
     if told != h.parts[slot].told {
         h.parts[slot].told = told
         d.run(o, INPUT_KIND, [ji(kind)])
-        d.run(o, IME, [ji(button)])
+        d.run(o, IME, [ji(button | (if private_text { 0x0100_0000 } else { 0 }))])
     }
     d.run(o, HINT, [d.words(t.attr_str(node, K_PLACEHOLDER))])
     d.run(o, HINT_COLOR, [t.attr_bits(node, K_PLACEHOLDER_TEXT_COLOR).to_u64()])
@@ -795,10 +1214,56 @@ priv fn DroidHost.dress_field<S, Msg>(mut h: DroidHost<S, Msg>, o: u64, slot: u6
     let look = if s.text_align is .Auto { 0x800003 } else if s.text_align is .Center { 1 } else if s.text_align is .Right { 5 } else { 3 }
     h.dress_letters(o, s)
     d.run(o, TEXT_ALIGN, [ji(look | (if many { 0x30 } else { 0x10 }))])
-    if fresh {
-        d.run(o, SET_TEXT, [d.words(t.attr_str(node, K_TEXT))])
-        if t.attr_true(node, K_AUTO_FOCUS) { let _ = d.yes(o, FOCUS, [0]) }
+    let limit = t.attr_num(node, K_MAX_LENGTH).to_u32()
+    if limit != h.parts[slot].limit {
+        h.parts[slot].limit = limit
+        if limit > 0 {
+            let filter = d.make(NEW_LENGTH_FILTER, [ji(limit.to_i32())])
+            d.run(o, SET_FILTERS, [d.list(c"android/text/InputFilter", [filter])])
+        } else {
+            d.run(o, SET_FILTERS, [d.list(c"android/text/InputFilter", [])])
+        }
     }
+    let fill = t.attr_bits(node, K_AUTO_COMPLETE)
+    if fill != h.parts[slot].fill {
+        h.parts[slot].fill = fill
+        if fill == S_EMAIL_ADDRESS {
+            d.run(o, SET_AUTOFILL, [ji(1)])
+            d.run(o, SET_AUTOFILL_HINTS, [d.list(c"java/lang/String", [d.words("emailAddress")])])
+        } else if fill == S_PASSWORD {
+            d.run(o, SET_AUTOFILL, [ji(1)])
+            d.run(o, SET_AUTOFILL_HINTS, [d.list(c"java/lang/String", [d.words("password")])])
+        } else {
+            d.run(o, SET_AUTOFILL, [ji(2)])
+        }
+    }
+    let tint = t.attr_bits(node, K_SELECTION_COLOR)
+    if tint != h.parts[slot].tint {
+        h.parts[slot].tint = tint
+        if tint != 0 {
+            d.run(o, SET_HIGHLIGHT, [tint.to_u64()])
+            if d.get(D_SDK) >= 29 {
+                let cursor = d.make(NEW_SHAPE, [0])
+                d.run(cursor, SHAPE_COLOR, [t.attr_bits(node, K_CURSOR_COLOR).to_u64()])
+                d.run(cursor, SET_SHAPE_SIZE, [ji(px(2.0, k)), ji(px(22.0, k))])
+                d.run(o, SET_CURSOR_DRAWABLE, [cursor])
+                let handle = d.make(NEW_SHAPE, [0])
+                d.run(handle, SHAPE_COLOR, [t.attr_bits(node, K_SELECTION_HANDLE_COLOR).to_u64()])
+                d.run(handle, SHAPE_RADIUS, [jf(6.0 * k)])
+                d.run(handle, SET_SHAPE_SIZE, [ji(px(12.0, k)), ji(px(12.0, k))])
+                d.run(o, SET_SELECT_HANDLE, [handle])
+            }
+            // Before Android 10 the cursor and handles have no colour of their own; the selection still has.
+        }
+    }
+    let lines = if many { t.attr_num(node, K_NUMBER_OF_LINES).to_i32() } else { 0 }
+    if lines != h.parts[slot].lines {
+        h.parts[slot].lines = lines
+        d.run(o, TEXT_LINES, [ji(if lines > 0 { lines } else { 0x7FFF_FFFF })])
+    }
+    // The phone may already have the text (typed into it); writing it again would move the cursor and break composing.
+    h.field_text(o, t.attr_str(node, K_TEXT), -1, -1)
+    if fresh && t.attr_true(node, K_AUTO_FOCUS) { let _ = d.yes(o, FOCUS, [0]) }
 }
 
 priv fn DroidHost.dress_image<S, Msg>(mut h: DroidHost<S, Msg>, o: u64, slot: u64, node: u32) needs { Vm, std.Unsafe } {
@@ -820,15 +1285,14 @@ priv fn DroidHost.dress_image<S, Msg>(mut h: DroidHost<S, Msg>, o: u64, slot: u6
     h.parts[slot].serial = h.serial
     if source.starts_with("[") {
         let texts = list_words(source)
-        if HAS_PICK && texts.len() == 2 && texts[1].starts_with("file:") {
-            d.pick_show(slot, h.serial, texts[1])
-            return
+        // It loads when its size is known: see `pic_fit`. Assets and files of the app use the same pipeline, without a disk copy.
+        if HAS_PIC && texts.len() == 3 && texts[0] == "art" {
+            h.pic.pics.show_art(slot, h.serial, pic_address(texts[1]), pic_address(texts[2]), had)
+        } else if HAS_PIC && texts.len() == 2 {
+            h.pic.pics.show(slot, h.serial, pic_address(texts[1]), had)
         }
-        // It loads when its size is known: see `pic_fit`.
-        if HAS_PIC && texts.len() == 2 { h.pic.pics.show(slot, h.serial, texts[1], had) }
-    } else {
-        let file = d.obj(d.obj(d.get(D_ACTIVITY), ASSETS, [0]), ASSET, [d.words(source)])
-        if file != 0 { d.run(o, SET_BITMAP, [d.still(DECODE, [file])]) }
+    } else if source.len() > 0 && HAS_PIC {
+        h.pic.pics.show(slot, h.serial, pic_address(source), had)
     }
 }
 
@@ -840,26 +1304,12 @@ pub fn Style.insides(s: Style) -> (f32, f32, f32, f32) {
     (or(s.padding_left, x) + edge, or(s.padding_top, y) + edge, or(s.padding_right, x) + edge, or(s.padding_bottom, y) + edge)
 }
 
-/// Android knows eight directions.
-priv fn direction(angle: f32) -> std.ffi.CStr {
-    let eighth = ((angle / 45.0).round().to_i32() % 8 + 8) % 8
-    match eighth {
-        0 => c"BOTTOM_TOP"
-        1 => c"BL_TR"
-        2 => c"LEFT_RIGHT"
-        3 => c"TL_BR"
-        4 => c"TOP_BOTTOM"
-        5 => c"TR_BL"
-        6 => c"RIGHT_LEFT"
-        _ => c"BR_TL"
-    }
-}
-
 priv fn DroidHost.dress_letters<S, Msg>(h: DroidHost<S, Msg>, o: u64, s: Style) needs { Vm, std.Unsafe } {
     let d = h.d
     d.run(o, TEXT_FACE, [h.font(s)])
     h.letter_gap(o, s)
-    d.run(o, TEXT_FEATURES, [if s.tabular { d.words("tnum") } else { 0 }])
+    // Lining figures always: a display face with old-style ones, such as Cormorant, draws 0 as o.
+    d.run(o, TEXT_FEATURES, [d.words(if s.tabular { "tnum, lnum" } else { "lnum" })])
     d.run(o, TEXT_SIZE, [ji(1), jf(or(s.font_size, 14.0))])
     d.run(o, TEXT_COLOR, [argb(s.color)])
 }
@@ -901,12 +1351,12 @@ priv fn DroidHost.command<S, Msg>(mut h: DroidHost<S, Msg>, slot: u64, name: u32
     if name == C_SET_TEXT_AND_SELECTION {
         let texts = list_words(args)
         if texts.len() == 1 {
-            h.d.run(o, SET_TEXT, [h.d.words(texts[0])])
-            let long: i32 = 0
-            for c: u32 in texts[0].chars() { long += if c >= 0x10000 { 2 } else { 1 } }
-            h.d.run(o, SELECT, [ji(long)])
+            let a = if n.len() >= 3 { n[1].to_i32() } else { -1 }
+            let b = if n.len() >= 3 { n[2].to_i32() } else { -1 }
+            h.field_text(o, texts[0], a, b)
         }
     }
+    if name == C_FOCUS { h.d.scroll_to_focus() }
 }
 
 priv fn DroidHost.call<S, Msg>(mut h: DroidHost<S, Msg>, token: u32, module: str, method: str, args: str) needs { Audio, Vm, std.Unsafe } {
@@ -936,9 +1386,20 @@ priv fn DroidHost.call<S, Msg>(mut h: DroidHost<S, Msg>, token: u32, module: str
     } else if module == "http" {
         h.begin_job(token, 0, 0, list_words(args))
         return
+    } else if module == "stream" {
+        h.stream_begin(token, args)
+        return
+    } else if module == "docs" {
+        let did = h.docs_call(token, method, args)
+        if did == .Later { return }
+        ok = did == .Yes
     } else if module == "alert" {
         h.ask(token, list_words(args))
         return
+    } else if module == "share" && method == "picture" {
+        let texts = list_words(args)
+        ok = texts.len() == 2 && texts[0].starts_with("asset:")
+        if ok { d.share_picture(texts[0], texts[1]) }
     } else if module == "linking" || module == "share" || module == "clipboard" || module == "console" {
         let texts = list_words(args)
         ok = texts.len() == 1
@@ -964,6 +1425,12 @@ priv fn DroidHost.call<S, Msg>(mut h: DroidHost<S, Msg>, token: u32, module: str
     reply_later(mut h.replies, token, ok, answer)
 }
 
+priv const CLIP_DESC: Java = Java { at: 3830, on: c"android/content/ClipData", name: c"getDescription", sig: c"()Landroid/content/ClipDescription;" }
+priv const CLIP_EXTRAS: Java = Java { at: 3831, on: c"android/content/ClipDescription", name: c"getExtras", sig: c"()Landroid/os/PersistableBundle;" }
+priv const CLIP_SET_EXTRAS: Java = Java { at: 3832, on: c"android/content/ClipDescription", name: c"setExtras", sig: c"(Landroid/os/PersistableBundle;)V" }
+priv const CLIP_EXTRAS_NEW: Java = Java { at: 3833, on: c"android/os/PersistableBundle", name: c"<init>", sig: c"()V" }
+priv const CLIP_SENSITIVE: Java = Java { at: 3834, on: c"android/os/BaseBundle", name: c"putBoolean", sig: c"(Ljava/lang/String;Z)V" }
+
 /// Gives a text to another part of the phone.
 priv fn Droid.pass_on(d: Droid, module: str, text: str) needs { Vm, std.Unsafe } {
     let me = d.get(D_ACTIVITY)
@@ -977,10 +1444,41 @@ priv fn Droid.pass_on(d: Droid, module: str, text: str) needs { Vm, std.Unsafe }
         let _ = d.obj(go, INTENT_EXTRA, [d.words("android.intent.extra.TEXT"), words])
         d.run(me, GO, [d.still(CHOOSER, [go, 0])])
     } else if module == "clipboard" {
-        d.run(d.obj(me, SERVICE, [d.words("clipboard")]), CLIP_SET, [d.still(CLIP, [words, words])])
+        let clip = d.still(CLIP, [words, words])
+        // Android 13 and later hide what is copied as sensitive from the clipboard preview.
+        if clip != 0 && d.get(D_SDK) >= 33 {
+            let desc = d.obj(clip, CLIP_DESC, [0])
+            let extras = if desc != 0 { d.obj(desc, CLIP_EXTRAS, [0]) } else { 0 }
+            if extras == 0 { extras = d.make(CLIP_EXTRAS_NEW, [0]) }
+            if desc != 0 && extras != 0 {
+                d.run(extras, CLIP_SENSITIVE, [d.words("android.content.extra.IS_SENSITIVE"), 1])
+                d.run(desc, CLIP_SET_EXTRAS, [extras])
+            }
+        }
+        d.run(d.obj(me, SERVICE, [d.words("clipboard")]), CLIP_SET, [clip])
     } else {
         let _ = d.still_int(LOG, [d.words("bone"), words])
     }
+}
+
+priv const SHARE_STREAM: Java = Java { at: 3840, on: c"android/content/Intent", name: c"putExtra", sig: c"(Ljava/lang/String;Landroid/os/Parcelable;)Landroid/content/Intent;" }
+priv const SHARE_LEND: Java = Java { at: 3841, on: c"android/content/Intent", name: c"addFlags", sig: c"(I)Landroid/content/Intent;" }
+priv const SHARE_CLIP: Java = Java { at: 3842, on: c"android/content/Intent", name: c"setClipData", sig: c"(Landroid/content/ClipData;)V" }
+priv const SHARE_CLIP_OF: Java = Java { at: 3843, on: c"android/content/ClipData", name: c"newRawUri", sig: c"(Ljava/lang/CharSequence;Landroid/net/Uri;)Landroid/content/ClipData;" }
+priv const SHARE_ME: Java = Java { at: 3844, on: c"android/content/Context", name: c"getPackageName", sig: c"()Ljava/lang/String;" }
+
+/// Lends a picture of the app to whatever page the person picks. `bone.Show` opens it for that page alone; nothing is written anywhere.
+priv fn Droid.share_picture(d: Droid, link: str, title: str) needs { Vm, std.Unsafe } {
+    let me = d.get(D_ACTIVITY)
+    let uri = d.still(URI, [d.words("content://${d.str(d.obj(me, SHARE_ME, [0]))}.show/${link[6..link.len()]}")])
+    let go = d.make(NEW_INTENT, [d.words("android.intent.action.SEND")])
+    let _ = d.obj(go, INTENT_TYPE, [d.words("image/webp")])
+    let _ = d.obj(go, SHARE_STREAM, [d.words("android.intent.extra.STREAM"), uri])
+    let _ = d.obj(go, INTENT_EXTRA, [d.words("android.intent.extra.TITLE"), d.words(title)])
+    // The page that asks where to shows the picture too, and may read what stands in the clip.
+    d.run(go, SHARE_CLIP, [d.still(SHARE_CLIP_OF, [d.words(title), uri])])
+    let _ = d.obj(go, SHARE_LEND, [1])
+    d.run(me, GO, [d.still(CHOOSER, [go, 0])])
 }
 
 /// A question with up to two answers has buttons, one with more has a list. `t` is the title, the message, then pairs of an

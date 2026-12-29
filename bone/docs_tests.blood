@@ -1,0 +1,129 @@
+namespace bone
+
+test "document names are small letters, digits and dashes" {
+    assert docs_name_ok("prefs")
+    assert docs_name_ok("days-2026")
+    assert docs_name_ok("0")
+    assert !docs_name_ok("")
+    assert !docs_name_ok("Prefs")
+    assert !docs_name_ok("a_b")
+    assert !docs_name_ok("a.b")
+    assert !docs_name_ok("../x")
+    assert !docs_name_ok("a/b")
+    assert !docs_name_ok("café")
+    assert !docs_name_ok("a b")
+}
+
+test "which document is offered when the main one cannot be read" {
+    assert docs_choose(.Missing, "", .Missing, "") is .Empty
+    assert docs_choose(.Readable, "new", .Readable, "old") is .Text(t) && t == "new"
+    assert docs_choose(.Missing, "", .Readable, "old") is .Text(t) && t == "old"
+    assert docs_choose(.Broken, "", .Readable, "old") is .Text(t) && t == "old"
+    assert docs_choose(.Broken, "", .Missing, "") is .Broken
+    assert docs_choose(.Broken, "", .Broken, "") is .Broken
+    assert docs_choose(.Missing, "", .Broken, "") is .Broken
+}
+
+test "documents are written whole, keep the previous one, and are listed" {
+    provide { std.sys.MemFs } {
+        let (how, text) = docs_read_file("app", "prefs")
+        assert how is .Missing && text == ""
+        assert docs_write_file("app", "prefs", "one")
+        let (how1, text1) = docs_read_file("app", "prefs")
+        assert how1 is .Readable && text1 == "one"
+        // The second write keeps the first as .bak, and the last one wins.
+        assert docs_write_file("app", "prefs", "two")
+        assert docs_write_file("app", "prefs", "three")
+        let (how2, text2) = docs_read_file("app", "prefs")
+        assert how2 is .Readable && text2 == "three"
+        assert std.sys.Fs.read_text("app/docs/prefs.json.bak")? == "two"
+        // Another name is its own document.
+        assert docs_write_file("app", "days", "d1")
+        let names = docs_list_files("app")
+        assert names.len() == 2 && names[0] == "days" && names[1] == "prefs"
+        // A damaged main file offers the previous one.
+        std.sys.Fs.write("app/docs/prefs.json", [255u8])?
+        let (how3, text3) = docs_read_file("app", "prefs")
+        assert how3 is .Readable && text3 == "two"
+        // When both are damaged the app is told, not given a guess.
+        std.sys.Fs.write("app/docs/prefs.json.bak", [255u8])?
+        let (how4, text4) = docs_read_file("app", "prefs")
+        assert how4 is .Broken && text4 == ""
+        // Forgetting takes both files.
+        assert docs_forget_file("app", "prefs")
+        let (how5, _) = docs_read_file("app", "prefs")
+        assert how5 is .Missing
+        assert docs_list_files("app") == ["days"]
+    }
+}
+
+test "a document name that is not allowed never touches a file" {
+    provide { std.sys.MemFs } {
+        assert !docs_write_file("app", "../escape", "no")
+        assert !docs_forget_file("app", "../escape")
+        let (how, _) = docs_read_file("app", "Bad")
+        assert how is .Broken
+        assert docs_list_files("app").is_empty()
+    }
+}
+
+priv struct DocFailedPage { pub name: str = "" }
+
+priv fn draw_doc_failed(s: DocFailedPage, mut v: View<str>) {
+    v.on_doc_failed { move n => n }
+    v.text("name", s.name.clone(), Style {})
+}
+
+priv fn on_doc_failed(mut s: DocFailedPage, move msg: str, mut cmds: Cmds<str>) { s.name = move msg }
+
+test "a document that failed to be kept is heard by name" {
+    let t = Test.open<DocFailedPage, str>(DocFailedPage {}, draw_doc_failed, on_doc_failed)
+    let w = Wire {}
+    w.word(EV_DOC_FAILED)
+    w.str("prefs")
+    t.feed(w)
+    assert t.app.state.name == "prefs"
+}
+
+test "a broken main document never replaces a good previous copy" {
+    provide { std.sys.MemFs } {
+        assert docs_write_file("app", "prefs", "one")
+        assert docs_write_file("app", "prefs", "two")
+        std.sys.Fs.write("app/docs/prefs.json", [255u8])?
+        let (how, text) = docs_read_file("app", "prefs")
+        assert how is .Readable && text == "one"
+        assert docs_write_file("app", "prefs", "three")
+        let (how2, text2) = docs_read_file("app", "prefs")
+        assert how2 is .Readable && text2 == "three"
+        assert std.sys.Fs.read_text("app/docs/prefs.json.bak")? == "one"
+    }
+}
+
+test "a crash between the two renames keeps the previous copy before the next write" {
+    provide { std.sys.MemFs } {
+        assert docs_write_file("app", "prefs", "one")
+        assert docs_write_file("app", "prefs", "two")
+        // Crash after main became .bak and before the temporary file became main.
+        std.sys.Fs.remove("app/docs/prefs.json")?
+        let (how, text) = docs_read_file("app", "prefs")
+        assert how is .Readable && text == "one"
+        assert docs_write_file("app", "prefs", "three")
+        assert std.sys.Fs.read_text("app/docs/prefs.json")? == "three"
+        assert std.sys.Fs.read_text("app/docs/prefs.json.bak")? == "one"
+        assert !std.sys.Fs.exists("app/docs/prefs.json.tmp")?
+    }
+}
+
+test "a crash while writing the temporary file leaves a good pair and is cleaned up" {
+    provide { std.sys.MemFs } {
+        assert docs_write_file("app", "prefs", "one")
+        assert docs_write_file("app", "prefs", "two")
+        std.sys.Fs.write("app/docs/prefs.json.tmp", std.bytes.of_str("half"))?
+        let (how, text) = docs_read_file("app", "prefs")
+        assert how is .Readable && text == "two"
+        assert docs_write_file("app", "prefs", "three")
+        assert std.sys.Fs.read_text("app/docs/prefs.json")? == "three"
+        assert std.sys.Fs.read_text("app/docs/prefs.json.bak")? == "two"
+        assert !std.sys.Fs.exists("app/docs/prefs.json.tmp")?
+    }
+}

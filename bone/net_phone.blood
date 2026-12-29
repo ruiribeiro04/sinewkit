@@ -9,7 +9,8 @@ priv const NET_UTF8: u64 = 4
 /// Begins a request and gives its task, which the caller holds and can stop with `Kit.net_stop`. iOS calls `block` once, on a thread of its
 /// own, with the bytes, the answer and the error for `net_result`, also after a stop. 0 when the address is none; then nothing is called.
 pub fn net_send(ask: NetAsk, block: u64) -> u64 needs { Kit } {
-    if net_host(ask.url) == "" { return 0 }
+    if net_host(ask.url) == "" || ask.body_secret.len() > 0 { return 0 }
+
     let url = Obj { raw: Kit.url(Kit.class(c"NSURL"), words(ask.url)) }
     if url.raw == 0 { return 0 }
     let q = Kit.request(Kit.class(c"NSMutableURLRequest"), url)
@@ -18,6 +19,7 @@ pub fn net_send(ask: NetAsk, block: u64) -> u64 needs { Kit } {
     if ask.fresh { Kit.net_fresh(q, 1) }
     if ask.has_body { Kit.set_body(q, Obj { raw: Kit.data_of(words(ask.body), NET_UTF8) }) }
     for h in ask.headers { Kit.set_header(q, words(h.1), words(h.0)) }
+    if ask.token.len() > 0 { Kit.set_header(q, words("Bearer ${ask.token}"), words("Authorization")) }
     let task = Kit.hold(Kit.net_task(Kit.net_session(Kit.class(c"NSURLSession")), q, block))
     Kit.net_go(task)
     task.raw
@@ -69,7 +71,14 @@ pub fn Host.net_begin<S, Msg>(mut h: Host<S, Msg>, at: u64, token: u32, ask: Net
     let block = net_block(mut h.net, h.root, at)
     h.net.runs[i].block = block
     h.net.runs[i].going = true
-    h.net.runs[i].hold = net_send(ask, block)
+    // Android resolves body secrets on its worker thread; the iPhone target has no server edition yet.
+    let clean = NetAsk {
+        url: ask.url.clone(), method: ask.method.clone(), has_body: ask.has_body, body: ask.body.clone(),
+        timeout: ask.timeout, quiet: ask.quiet, secret: ask.secret.clone(), body_secret: ask.body_secret.clone(),
+        body_secret_forget: ask.body_secret_forget,
+        headers: ask.headers.clone(), most: ask.most, fresh: ask.fresh,
+    }
+    h.net.runs[i].hold = net_send(clean, block)
     if h.net.runs[i].hold == 0 {
         do_work(at, NetAnswer { why: "address" })
         work_ends(h.root, at)

@@ -4,7 +4,10 @@ namespace droid
 extern service Calls {
     @c_symbol("bone_heard") fn heard() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> u64>;
     @c_symbol("bone_describe") fn describe() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>;
+    @c_symbol("bone_action") fn action() -> std.ffi.CFn<fn(u64, u64, u64, i32, u64) -> u64>;
     @c_symbol("bone_droid_resume") fn resume() -> std.ffi.CFn<fn(u64) -> ()>;
+    @c_symbol("bone_droid_away") fn away() -> std.ffi.CFn<fn(u64) -> ()>;
+    @c_symbol("blood_last_trap_code") fn trap_code() -> std.ffi.CFn<fn() -> i32>;
     @c_symbol("bone_droid_config") fn config() -> std.ffi.CFn<fn(u64) -> ()>;
     @c_symbol("bone_droid_keep") fn kept() -> std.ffi.CFn<fn(u64, u64) -> u64>;
     @c_symbol("bone_droid_sound") fn sound() -> std.ffi.CFn<fn(u64, u64, u64, i32) -> i32>;
@@ -61,6 +64,7 @@ fn wire(d: bone.Droid, activity: u64) needs { Calls, std.Unsafe } {
     std.ffi.MutPtr.from_raw<u64>(activity + 56).write(d.at)
     let calls = std.ffi.MutPtr.from_raw<u64>(activity).read()
     std.ffi.MutPtr.from_raw<u64>(calls + 8).write(Calls.resume().raw())
+    std.ffi.MutPtr.from_raw<u64>(calls + 24).write(Calls.away().raw())
     std.ffi.MutPtr.from_raw<u64>(calls + 112).write(Calls.config().raw())
     if bone.HAS_KEEP || bone.HAS_OTA { std.ffi.MutPtr.from_raw<u64>(calls + 16).write(Calls.kept().raw()) }
 }
@@ -80,11 +84,36 @@ fn begin(d: bone.Droid, sdk: u64) -> bool needs { bone.Vm, Calls, std.Unsafe } {
     true
 }
 
+extern service Traps {
+    fn text() -> u64 = "blood_last_trap_msg";
+}
+
+/// Says in the log where Blood stopped in an earlier call: the kind, function and line. Entering Blood wipes the first letter of that record,
+/// so the rest is read here, on the next call, and wiped too.
+fn trap_look(d: bone.Droid) needs { bone.Vm, Traps, std.Unsafe } {
+    let at = Traps.text()
+    if d.at == 0 || std.ffi.MutPtr.from_raw<u8>(at + 1).read() == 0 { return }
+    let said: Vec<u8> = []
+    for i in 1..1023u64 {
+        let b = std.ffi.MutPtr.from_raw<u8>(at + i).read()
+        if b == 0 { break }
+        said.push(b)
+    }
+    std.ffi.MutPtr.from_raw<u8>(at + 1).write(0)
+    d.say(said.to_str() ?? "a trap without words")
+}
+
 /// Tells Java which function of ours each method of our classes is.
 fn teach(d: bone.Droid) -> bool needs { bone.Vm, Calls, std.Unsafe } {
     d.teach(
-        bone.Behind { name: "invoke", types: "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;", call: Calls.heard().raw() }
-        bone.Behind { name: "onInitializeAccessibilityNodeInfo", types: "(Landroid/view/View;Landroid/view/accessibility/AccessibilityNodeInfo;)V", call: Calls.describe().raw() }
+        [
+            bone.Behind { name: "heard", types: "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;", call: Calls.heard().raw() }
+            bone.Behind { name: "trapCode", types: "()I", call: Calls.trap_code().raw() }
+        ]
+        [
+            bone.Behind { name: "onInitializeAccessibilityNodeInfo", types: "(Landroid/view/View;Landroid/view/accessibility/AccessibilityNodeInfo;)V", call: Calls.describe().raw() }
+            bone.Behind { name: "performAccessibilityAction", types: "(Landroid/view/View;ILandroid/os/Bundle;)Z", call: Calls.action().raw() }
+        ]
         [
             bone.Behind { name: "onPlay", types: "()V", call: Calls.play().raw() }, bone.Behind { name: "onPause", types: "()V", call: Calls.pause().raw() }
             bone.Behind { name: "onStop", types: "()V", call: Calls.pause().raw() }
@@ -103,11 +132,12 @@ fn teach(d: bone.Droid) -> bool needs { bone.Vm, Calls, std.Unsafe } {
 fn tell(d: bone.Droid, kind: u32, what: u64, args: u64) needs { bone.Vm, bone.Audio, bone.Ruler, std.Unsafe } {
     d.frame()
     let box = d.get(bone.D_APP)
-    if std.hot.try_box_take<App>(box) is .Some(it) {
-        it.host.event(kind, what, args, app.draw, app.on)
+    // A trap in the app must not take its state with it: the lease gives the box back while Blood unwinds.
+    let _ = std.hot.try_with_box_mut<App, bool>(box) { mut it =>
+        it.host.event_pose(kind, what, args, app.draw, app.on, .Some(app.pose))
         if bone.HAS_OTA { while it.host.far.fresh.len() < bone.OTA_FRESH { it.host.far.fresh.push(app.State {}) } }
         live_after(mut it.host, kind)
-        std.hot.box_put<App>(box, move it)
+        true
     }
     d.end_frame()
 }
@@ -121,6 +151,21 @@ fn soon(activity: u64, kind: u32) needs { bone.Vm, std.Unsafe } {
 
 @c_fn("bone_droid_resume")
 pub fn on_resume(activity: u64) { provide { std.Unsafe } { provide { bone.Vm } { soon(activity, bone.AT_RESUME) } } }
+
+/// Android is about to put the page out of sight. Waiting writes are finished first, so the disk has them before the app may end.
+@c_fn("bone_droid_away")
+pub fn on_away(activity: u64) {
+    provide { std.Unsafe } { provide { bone.Vm } {
+        let d = bone.Droid { env: std.ffi.MutPtr.from_raw<u64>(activity + 16).read(), at: std.ffi.MutPtr.from_raw<u64>(activity + 56).read() }
+        d.frame()
+        if std.hot.try_box_take<App>(d.get(bone.D_APP)) is .Some(it) {
+            it.host.docs_flush()
+            std.hot.box_put<App>(d.get(bone.D_APP), move it)
+        }
+        d.end_frame()
+        soon(activity, bone.AT_AWAY)
+    } }
+}
 
 @c_fn("bone_droid_config")
 pub fn on_config(activity: u64) { provide { std.Unsafe } { provide { bone.Vm } { soon(activity, bone.AT_LAYOUT) } } }
@@ -190,9 +235,23 @@ pub fn on_broken(stream: u64, at: u64, why: i32) { provide { std.Unsafe } { prov
 @c_fn("bone_describe")
 pub fn describe(env: u64, this: u64, view: u64, info: u64) { provide { std.Unsafe } { provide { bone.Vm } { bone.describe(env, this, view, info) } } }
 
+/// A custom action of a screen reader was chosen.
+@c_fn("bone_action")
+pub fn on_action(env: u64, this: u64, view: u64, action: i32, args: u64) -> u64 {
+    provide { std.Unsafe } { provide { bone.Vm, bone.Audio } { provide { bone.DroidRuler } {
+        let e = bone.ear_of(env, this)
+        let d = bone.Droid { env, at: e.at }
+        let slot = bone.action_slot(d, view)
+        let index = action - bone.ACTION_BASE
+        if slot != bone.NONE && index >= 0 { tell(d, bone.AT_ACTION, slot.to_u64() << 32 | index.to_u64(), 0) }
+        d.box_bool(true)
+    } } }
+}
+
 @c_fn("bone_heard")
 pub fn heard(env: u64, this: u64, proxy: u64, method: u64, args: u64) -> u64 {
-    provide { std.Unsafe } { provide { bone.Vm, bone.Audio } { provide { bone.DroidRuler } {
+    provide { std.Unsafe } { provide { bone.Vm, Traps } { trap_look(bone.Droid { env, at: bone.app_of(env) }) } }
+    provide { std.Unsafe } { provide { std.sys.SystemFs } { provide { bone.Vm, bone.Audio } { provide { bone.DroidRuler } {
         let e = bone.ear_of(env, this)
         let d = bone.Droid { env, at: e.at }
         let name = d.str(d.obj(method, bone.METHOD_NAME, [0]))
@@ -204,6 +263,14 @@ pub fn heard(env: u64, this: u64, proxy: u64, method: u64, args: u64) -> u64 {
         // On a thread of its own: it must not touch the app.
         if e.kind == bone.AT_WORK {
             d.work(e.what)
+            return 0
+        }
+        if e.kind == bone.AT_DOCS_WORK {
+            d.docs_work(e.what)
+            return 0
+        }
+        if e.kind == bone.AT_STREAM_WORK {
+            d.stream_work(e.what)
             return 0
         }
         // Answers that must be known before the app hears the news, which may change them.
@@ -225,7 +292,9 @@ pub fn heard(env: u64, this: u64, proxy: u64, method: u64, args: u64) -> u64 {
         if d.more_work(e.kind, e.what, args) { return 0 }
         let given = if e.kind >= 100 { d.more_answer(e.kind, name, args) } else { 0 }
         if name != "onStartTrackingTouch" && name != "onStopTrackingTouch" && name != "beforeTextChanged" && name != "onTextChanged" {
-            tell(d, e.kind, e.what, args)
+            // Back has four methods on one listener; the host needs to know which one.
+            let about = if e.kind == bone.AT_BACK_ANIM { bone.back_what(name) } else { e.what }
+            tell(d, e.kind, about, args)
         }
         if name == "onApplyWindowInsets" { return d.item(args, 1) }
         if name == "onKey" { return d.box_bool(back) }
@@ -234,7 +303,7 @@ pub fn heard(env: u64, this: u64, proxy: u64, method: u64, args: u64) -> u64 {
         // The long press of a screen reader. A finger's never comes this way.
         if name == "onLongClick" { return d.box_bool(true) }
         if name == "onEditorAction" && e.kind < 100 { d.box_bool(false) } else { given }
-    } } }
+    } } } }
 }
 
 /// The audio thread. It never waits for the screen and asks for no memory.

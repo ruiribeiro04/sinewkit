@@ -43,7 +43,7 @@ priv fn Host.pic_do<S, Msg>(mut h: Host<S, Msg>, what: PicDo) needs { Kit, std.U
     if what.load == 0 { return }
     let (address, box) = h.pic.pics.order(what.load)
     let path = Kit.hold(Kit.path_with(pic_folder(), words(pic_file(address)))).raw
-    let order = Kit.memory(11, 8)
+    let order = Kit.memory(13, 8)
     std.ffi.MutPtr.from_raw<PicOrder>(order).write(PicOrder { id: what.load, w: box.w.to_u64(), h: box.h.to_u64(), fit: box.fit.to_u64(), path })
     let at = Kit.memory(7, 8)
     std.ffi.MutPtr.from_raw<Job>(at).write(Job { token: 0, slot: order, serial: PIC_LOAD, words: 0, count: 0, status: 0, result: 0 })

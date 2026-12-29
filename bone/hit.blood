@@ -1,0 +1,51 @@
+/// Which pressable view a touch at a point in the page should find, for the 48-point reach of small buttons.
+namespace bone
+
+/// The nearest pressable view within 48 points of the middle of a pressable box, or `NONE`. Only the top page, or the tabs when no page
+/// is open, can be hit: a page that is hidden, covered, arriving or leaving keeps its touches to itself.
+pub fn hit_target(t: Tree, frames: Vec<Frame>, scrolls: Vec<Scroll>, x: f32, y: f32) -> u32 {
+    let (top, _) = t.top_page()
+    let found: u32 = NONE
+    let best: f32 = 1.0e9
+    for i in 0..t.nodes.len() {
+        if t.nodes[i].flags & F_PRESS == 0 || t.nodes[i].style.hidden { continue }
+        let hidden = false
+        let screen = NONE
+        let up = i.to_u32()
+        while up != NONE {
+            let n = t.nodes[up.to_u64()]
+            if t.attr_true(up, K_HIDDEN) || n.flags & F_ASLEEP != 0 { hidden = true; break }
+            if screen == NONE && n.flags & F_SCREEN != 0 { screen = up }
+            up = n.parent
+        }
+        if hidden || screen != top { continue }
+        let f = frames[i]
+        if f.w <= 0.0 || f.h <= 0.0 { continue }
+        // Where it is on the screen: frames are inside their parents, and a scroll view moves what is inside it.
+        let sx = f.x
+        let sy = f.y
+        let up = t.nodes[i].parent
+        while up != NONE {
+            sx += frames[up.to_u64()].x
+            sy += frames[up.to_u64()].y
+            if t.nodes[up.to_u64()].view == V_SCROLL {
+                let id = t.nodes[up.to_u64()].id
+                for s in scrolls { if s.id == id { sx -= s.x; sy -= s.y } }
+            }
+            up = t.nodes[up.to_u64()].parent
+        }
+        let wide = std.num.max(f.w, 48.0)
+        let tall = std.num.max(f.h, 48.0)
+        let left = sx + f.w / 2.0 - wide / 2.0
+        let right = left + wide
+        let above = sy + f.h / 2.0 - tall / 2.0
+        let below = above + tall
+        if x >= left && x <= right && y >= above && y <= below {
+            let dx = x - (sx + f.w / 2.0)
+            let dy = y - (sy + f.h / 2.0)
+            let far = dx * dx + dy * dy
+            if far < best { best = far; found = i.to_u32() }
+        }
+    }
+    if found == NONE { NONE } else { t.nodes[found.to_u64()].slot }
+}

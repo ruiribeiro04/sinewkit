@@ -13,6 +13,7 @@ pub const HAS_KEEP: bool = false
 pub const HAS_RTL: bool = false
 pub const HAS_PIC: bool = false
 pub const HAS_OTA: bool = false
+pub const DEV_HTTP: bool = false
 pub const OTA_URL: str = ""
 pub const OTA_KEY: str = ""
 pub const OTA_APP: str = ""

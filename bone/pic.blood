@@ -17,6 +17,8 @@ pub const PIC_DISK: u64 = 100_000_000
 priv const PIC_LOOK: u64 = 16_000_000
 /// No picture gets more dots than this, 64 MB in memory. Android ends an app that draws one of 100 MB.
 priv const PIC_MOST_DOTS: f64 = 16_000_000.0
+/// How many pictures one `View.warm` may ask for.
+pub const PIC_WARM: u64 = 8
 /// Up to so many times larger than it was decoded a picture still looks well, and is not decoded again.
 priv const PIC_SOFT: f64 = 1.25
 /// A picture that is shown smaller than this part of its dots flickers, and wastes the work of drawing.
@@ -26,7 +28,7 @@ priv const PIC_LOST: u64 = 330
 
 /// The room that a picture has on the screen, in dots. Without a width it is not known yet.
 @derive(Copy, Eq, Show)
-pub struct PicBox { pub w: u32 = 0, pub h: u32 = 0, pub fit: u32 = PIC_COVER }
+pub struct PicBox { pub w: u32 = 0, pub h: u32 = 0, pub fit: u32 = PIC_COVER, pub mip: bool = false }
 
 /// Exactly the dots on the screen. Any other number would be scaled once more while it is drawn, which blurs. That a slightly larger room needs no
 /// new picture is up to `PIC_SOFT`.
@@ -100,8 +102,12 @@ pub struct PicOrder {
     pub w: u64
     pub h: u64
     pub fit: u64
-    /// The phone's own text with the path of the file.
+    /// The phone's own text with the path of the file, or the asset name.
     pub path: u64
+    /// 0: the internet and its disk file. 1: an asset. 2: a file of the app.
+    pub source: u64 = 0
+    /// Whether the bitmap will be turned or shrunk, so it needs mipmaps.
+    pub mip: u64 = 0
     pub got_w: u64 = 0
     pub got_h: u64 = 0
     pub best: u64 = 0
@@ -122,7 +128,7 @@ pub const PIC_LOAD: u64 = 0
 
 /// A view that waits. `serial` tells whether it still shows the same source.
 @derive(Copy)
-priv struct PicWait { slot: u64, serial: u64, box: PicBox }
+priv struct PicWait { slot: u64, serial: u64, box: PicBox, standin: bool = false }
 
 priv struct PicLoad { id: u64, address: str, box: PicBox, begun: u64, waits: Vec<PicWait> }
 
@@ -132,15 +138,22 @@ priv struct PicKept { address: str, got: PicGot, turn: u64 }
 priv struct PicView {
     serial: u64 = 0
     address: str = ""
+    /// A smaller picture that stands in while `address` loads.
+    thumb: str = ""
     box: PicBox = PicBox {}
     got: PicGot = PicGot {}
+    got_thumb: bool = false
     busy: bool = false
+    thumb_busy: bool = false
     failed: bool = false
+    thumb_failed: bool = false
     /// It still shows the picture of another address.
     old: bool = false
 }
 
-priv fn PicView.wants(v: PicView) -> bool { v.box.w != 0 && !v.busy && !v.failed && (v.got.w == 0 || !v.got.sharp(v.box)) }
+priv fn PicView.wants(v: PicView) -> bool {
+    v.box.w != 0 && !v.busy && !v.failed && (v.got.w == 0 || v.got_thumb || !v.got.sharp(v.box))
+}
 
 /// One picture for one view.
 @derive(Copy, Eq, Show)
@@ -156,6 +169,12 @@ pub struct PicDo {
     pub free: Vec<u64> = []
     /// Begin this load, when it is not 0.
     pub load: u64 = 0
+    /// Further loads to begin, for a thumbnail beside a full picture or a warm-up.
+    pub more: Vec<u64> = []
+}
+
+priv fn PicDo.add_load(mut o: PicDo, id: u64) {
+    if o.load == 0 { o.load = id } else { o.more.push(id) }
 }
 
 /// All pictures from the internet that the app knows.
@@ -169,13 +188,19 @@ pub struct Pics {
     wrote: u64 = 0
 }
 
-/// What the hosts keep of this part: the pictures, and the folder of their files.
-pub struct PicState { pub pics: Pics = Pics {}, pub home: str = "" }
+/// What the hosts keep of this part: the pictures, the folder of their files, and Android's small pool for local decodes.
+pub struct PicState { pub pics: Pics = Pics {}, pub home: str = "", pub pool: u64 = 0 }
 
 /// A view has a new source. `had`: it showed something before.
 pub fn Pics.show(mut p: Pics, slot: u64, serial: u64, address: str, had: bool) {
     while p.views.len() <= slot { p.views.push(PicView {}) }
     p.views[slot] = PicView { serial, address: address.clone(), old: had }
+}
+
+/// The same for a view that shows `thumb` until `full` is ready.
+pub fn Pics.show_art(mut p: Pics, slot: u64, serial: u64, thumb: str, full: str, had: bool) {
+    while p.views.len() <= slot { p.views.push(PicView {}) }
+    p.views[slot] = PicView { serial, address: full.clone(), thumb: thumb.clone(), old: had }
 }
 
 /// The view was laid out. This comes again and again, and mostly nothing is to be done. True when `fit` has to look for a picture.
@@ -194,20 +219,47 @@ pub fn Pics.fit(mut p: Pics, slot: u64, serial: u64, box: PicBox, now: u64) -> P
 /// From memory, or else by a load, perhaps one that is on its way already.
 priv fn Pics.seek(mut p: Pics, slot: u64, now: u64, mut out: PicDo) {
     let address = p.views[slot].address.clone()
+    let thumb = p.views[slot].thumb.clone()
     let (serial, box) = (p.views[slot].serial, p.views[slot].box)
     let old = p.views[slot].old
     p.views[slot].old = false
+    // The full picture is already here, or in memory for this box.
+    if p.views[slot].got.w != 0 && !p.views[slot].got_thumb && p.views[slot].got.serves(box) {
+        p.views[slot].busy = false
+        return
+    }
     if p.find(address, box, now) is .Some(got) {
         p.views[slot].got = got
+        p.views[slot].got_thumb = false
         p.views[slot].busy = false
+        p.views[slot].thumb_busy = false
         out.set.push(PicSet { slot, serial, picture: got.picture })
         return
     }
+    let have = p.views[slot].got.w != 0
+    if thumb.len() > 0 && !p.views[slot].got_thumb {
+        if p.find_any(thumb, now) is .Some(got) {
+            p.views[slot].got = got
+            p.views[slot].got_thumb = true
+            have = true
+            out.set.push(PicSet { slot, serial, picture: got.picture })
+        }
+    }
     // The old picture beside the words of another row would be wrong.
-    if old { out.set.push(PicSet { slot, serial, picture: 0 }) }
-    p.views[slot].busy = true
+    if old && !have { out.set.push(PicSet { slot, serial, picture: 0 }) }
     p.loads.retain { l => l.begun + PIC_LOST > now }
-    let wait = PicWait { slot, serial, box }
+    p.views[slot].busy = true
+    p.begin(slot, serial, address, box, false, now, mut out)
+    // A thumbnail stands in while the full picture loads, only while nothing is shown.
+    if thumb.len() > 0 && p.views[slot].got.w == 0 && !p.views[slot].thumb_busy && !p.views[slot].thumb_failed {
+        p.views[slot].thumb_busy = true
+        p.begin(slot, serial, thumb, box, true, now, mut out)
+    }
+}
+
+/// Begins a load for one address, or joins one that is on its way already.
+priv fn Pics.begin(mut p: Pics, slot: u64, serial: u64, address: str, box: PicBox, standin: bool, now: u64, mut out: PicDo) {
+    let wait = PicWait { slot, serial, box, standin }
     for i in 0..p.loads.len() {
         if p.loads[i].address == address {
             p.loads[i].waits.push(wait)
@@ -215,8 +267,8 @@ priv fn Pics.seek(mut p: Pics, slot: u64, now: u64, mut out: PicDo) {
         }
     }
     p.last += 1
-    p.loads.push(PicLoad { id: p.last, address, box, begun: now, waits: [wait] })
-    out.load = p.last
+    p.loads.push(PicLoad { id: p.last, address: address.clone(), box, begun: now, waits: [wait] })
+    out.add_load(p.last)
 }
 
 priv fn Pics.find(mut p: Pics, address: str, box: PicBox, now: u64) -> Option<PicGot> {
@@ -224,6 +276,20 @@ priv fn Pics.find(mut p: Pics, address: str, box: PicBox, now: u64) -> Option<Pi
     for i in 0..p.kept.len() {
         let g = p.kept[i].got
         if g.until <= now || !g.serves(box) || p.kept[i].address != address { continue }
+        if best == p.kept.len() || g.bytes > p.kept[best].got.bytes { best = i }
+    }
+    if best == p.kept.len() { return .None }
+    p.turn += 1
+    p.kept[best].turn = p.turn
+    .Some(p.kept[best].got)
+}
+
+/// Any size of this address, for a thumbnail that stands in while the full picture loads.
+priv fn Pics.find_any(mut p: Pics, address: str, now: u64) -> Option<PicGot> {
+    let best = p.kept.len()
+    for i in 0..p.kept.len() {
+        let g = p.kept[i].got
+        if g.until <= now || p.kept[i].address != address { continue }
         if best == p.kept.len() || g.bytes > p.kept[best].got.bytes { best = i }
     }
     if best == p.kept.len() { return .None }
@@ -256,11 +322,23 @@ pub fn Pics.came(mut p: Pics, id: u64, got: PicGot, room: u64, now: u64) -> PicD
     }
     for w in waits {
         if p.views[w.slot].serial != w.serial { continue }
+        if w.standin {
+            p.views[w.slot].thumb_busy = false
+            if got.picture == 0 {
+                p.views[w.slot].thumb_failed = true
+            } else if p.views[w.slot].got.w == 0 || p.views[w.slot].got_thumb {
+                p.views[w.slot].got = got
+                p.views[w.slot].got_thumb = true
+                out.set.push(PicSet { slot: w.slot, serial: w.serial, picture: got.picture })
+            }
+            continue
+        }
         p.views[w.slot].busy = false
         if got.picture == 0 {
             p.views[w.slot].failed = true
         } else if w.box == box || got.serves(w.box) {
             p.views[w.slot].got = got
+            p.views[w.slot].got_thumb = false
             out.set.push(PicSet { slot: w.slot, serial: w.serial, picture: got.picture })
         }
     }
@@ -298,6 +376,26 @@ pub fn Pics.bytes(p: Pics) -> u64 {
     all
 }
 
+/// Begins at most `PIC_WARM` loads for pictures that the next screen will need. A picture that is already kept or loading is skipped.
+pub fn Pics.warm(mut p: Pics, names: Vec<str>, box: PicBox, now: u64) -> PicDo {
+    let out = PicDo {}
+    p.loads.retain { l => l.begun + PIC_LOST > now }
+    let count: u64 = 0
+    for name in names {
+        if count >= PIC_WARM { break }
+        if name.len() == 0 { continue }
+        if p.find_any(name, now) is .Some(_) { continue }
+        let loading = false
+        for l in p.loads { if l.address == name { loading = true } }
+        if loading { continue }
+        p.last += 1
+        p.loads.push(PicLoad { id: p.last, address: name.clone(), box, begun: now, waits: [] })
+        out.add_load(p.last)
+        count += 1
+    }
+    out
+}
+
 /// Whether it is time to look for files that are too old or too many: once for each start of the app, and after many new ones.
 pub fn Pics.look(mut p: Pics, wrote: u64) -> bool {
     p.wrote += wrote
@@ -321,6 +419,20 @@ pub fn pic_may_be_old(status: u64, came: bool) -> bool { status == 0 || status >
 pub const PIC_AGAIN: u64 = 60
 
 // The files. The time of a file is the moment until which it is good.
+
+/// The source of a picture: 0 for the internet, 1 for an asset, 2 for a file of the app.
+pub fn pic_kind(address: str) -> u64 {
+    if address.starts_with("asset:") { 1 } else if address.starts_with("file:") { 2 } else { 0 }
+}
+
+/// A picture address as the pipeline knows it: an asset name without a scheme is one of the app's assets.
+pub fn pic_address(url: str) -> str {
+    if url.starts_with("asset:") || url.starts_with("file:") || url.starts_with("http://") || url.starts_with("https://") {
+        url.clone()
+    } else {
+        "asset:${url}"
+    }
+}
 
 /// A name that every disk takes. It is long, so that no two addresses share one: a picture would be shown in a wrong place.
 pub fn pic_file(address: str) -> str {

@@ -1,0 +1,153 @@
+/// The Android side of documents: one worker at a time writes them in order, to a temporary file, with fsync and rename, keeping the
+/// previous one as `.bak`. All of this runs on a worker thread; only the queue and the answer come to the main thread.
+namespace bone
+
+pub const AT_DOCS_DONE: u32 = 40
+/// On the worker thread.
+pub const AT_DOCS_WORK: u32 = 42
+
+/// Which of the operations a worker was given.
+priv const DOC_READ: u64 = 0
+priv const DOC_WRITE: u64 = 1
+priv const DOC_FORGET: u64 = 2
+priv const DOC_LIST: u64 = 3
+
+priv const DOCS_HOME: Java = Java { at: 3800, on: c"android/content/Context", name: c"getFilesDir", sig: c"()Ljava/io/File;" }
+priv const DOCS_POOL: Java = Java { at: 3801, on: c"java/util/concurrent/Executors", name: c"newSingleThreadExecutor", sig: c"()Ljava/util/concurrent/ExecutorService;" }
+priv const DOCS_SHUT: Java = Java { at: 3802, on: c"java/util/concurrent/ExecutorService", name: c"shutdown", sig: c"()V" }
+priv const DOCS_WAIT: Java = Java { at: 3803, on: c"java/util/concurrent/ExecutorService", name: c"awaitTermination", sig: c"(JLjava/util/concurrent/TimeUnit;)Z" }
+priv const DOCS_FILE: Java = Java { at: 3804, on: c"java/io/File", name: c"<init>", sig: c"(Ljava/lang/String;)V" }
+priv const DOCS_WIPE: Java = Java { at: 3807, on: c"android/app/ActivityManager", name: c"clearApplicationUserData", sig: c"()Z" }
+priv const DOCS_LIST: Java = Java { at: 3805, on: c"java/io/File", name: c"list", sig: c"()[Ljava/lang/String;" }
+priv const DOCS_CHMOD: Java = Java { at: 3808, on: c"android/system/Os", name: c"chmod", sig: c"(Ljava/lang/String;I)V" }
+priv const DOCS_EXISTS: Java = Java { at: 3809, on: c"java/io/File", name: c"exists", sig: c"()Z" }
+
+/// The worker of the documents, and how many were given to it.
+pub struct DroidDocs {
+    pool: u64 = 0
+}
+
+/// What `View.doc`, `View.doc_list`, `Cmds.doc_write` and `Cmds.doc_forget` ask for.
+pub fn DroidHost.docs_call<S, Msg>(mut h: DroidHost<S, Msg>, token: u32, method: str, args: str) -> Did needs { Vm, std.Unsafe } {
+    let d = h.d
+    if method == "wipe" {
+        // Android ends the process when it agrees.
+        let _ = d.yes(d.obj(d.get(D_ACTIVITY), SERVICE, [d.words("activity")]), DOCS_WIPE, [0])
+        return .Yes
+    }
+    let t = list_words(args)
+    let kind: u64 = if method == "read" { DOC_READ } else if method == "write" { DOC_WRITE } else if method == "forget" { DOC_FORGET } else if method == "list" { DOC_LIST } else { return .No }
+    let name = if kind == DOC_LIST || t.len() == 0 { "" } else { t[0].clone() }
+    let text = if kind == DOC_WRITE && t.len() > 1 { t[1].clone() } else { "" }
+    if kind == DOC_READ && t.len() != 1 { return .No }
+    if kind == DOC_WRITE && t.len() != 2 { return .No }
+    if kind == DOC_FORGET && t.len() != 1 { return .No }
+    if kind != DOC_LIST && !docs_name_ok(name) {
+        if kind == DOC_WRITE || kind == DOC_FORGET {
+            let _ = d.still_int(LOG, [d.words("bone"), d.words("docs rejected a name")])
+            return .Yes
+        }
+        return .No
+    }
+    let base = d.str(d.obj(d.get(D_ACTIVITY), DOCS_HOME, [0]))
+    let list: Vec<u64> = [d.words(base), d.words(name), d.words(text)]
+    let words = d.hold(d.list(c"java/lang/String", list))
+    let at = Vm.room(7, 8)
+    std.ffi.MutPtr.from_raw<Job>(at).write(Job { token: token.to_u64(), slot: kind, serial: 0, words, count: 3, status: 0, result: 0 })
+    h.docs_go(at)
+    if kind == DOC_READ || kind == DOC_LIST { .Later } else { .Yes }
+}
+
+priv fn DroidHost.docs_go<S, Msg>(mut h: DroidHost<S, Msg>, at: u64) needs { Vm, std.Unsafe } {
+    let d = h.d
+    if h.docs.pool == 0 { h.docs.pool = d.hold(d.still(DOCS_POOL, [0])) }
+    d.net_do_on(h.docs.pool, AT_DOCS_WORK, at)
+}
+
+/// On the worker thread. Never touches the app.
+pub fn Droid.docs_work(d: Droid, at: u64) needs { std.sys.Fs, Vm, std.Unsafe } {
+    let j = job_at(at)
+    d.frame()
+    let base = d.str(d.item(j.words, 0))
+    let name = d.str(d.item(j.words, 1))
+    let text = d.str(d.item(j.words, 2))
+    let ok = true
+    let body = ""
+    if j.slot == DOC_READ {
+        let (how, got) = docs_read_file(base, name)
+        ok = !(how is .Broken)
+        body = move got
+    } else if j.slot == DOC_WRITE {
+        ok = docs_write_file(base, name, text)
+        if !ok { ok = docs_write_file(base, name, text) }
+    } else if j.slot == DOC_FORGET {
+        ok = docs_forget_file(base, name)
+    } else {
+        let names = d.docs_names(base)
+        body = std.json.encode<Vec<str>>(names)
+    }
+    if !ok && (j.slot == DOC_WRITE || j.slot == DOC_FORGET) {
+        // Only the kind and the name of the document, never its text.
+        let _ = d.still_int(LOG, [d.words("bone"), d.words("docs failed: kind ${j.slot} name $name")])
+    }
+    if ok && j.slot != DOC_LIST { d.docs_secure(base, name) }
+    j.status = if ok { 1 } else { 0 }
+    if body.len() > 0 { j.result = d.hold(d.words(body)) }
+    std.ffi.MutPtr.from_raw<Job>(at).write(j)
+    d.later(AT_DOCS_DONE, at, 0)
+    d.end_frame()
+}
+
+/// The names of the documents, through Java's directory listing: std.sys.Fs.list fails with EINVAL on Android.
+priv fn Droid.docs_names(d: Droid, base: str) -> Vec<str> needs { Vm, std.Unsafe } {
+    let names: Vec<str> = []
+    let files = d.obj(d.make(DOCS_FILE, [d.words(docs_dir(base))]), DOCS_LIST, [0])
+    if files == 0 { return names }
+    let n = d.count_bytes(files)
+    for i in 0..n {
+        let name = d.str(d.item(files, i))
+        if !name.ends_with(".json") { continue }
+        let stem = name[0..name.len() - 5].clone()
+        if docs_name_ok(stem) { names.push(move stem) }
+    }
+    names.sort()
+    move names
+}
+
+/// Keeps a document and its folder private, also if an older version left them with other modes. Nothing that is not there is touched.
+priv fn Droid.docs_secure(d: Droid, base: str, name: str) needs { Vm, std.Unsafe } {
+    let dir = docs_dir(base)
+    if !d.yes(d.make(DOCS_FILE, [d.words(dir.clone())]), DOCS_EXISTS, [0]) { return }
+    d.still_run(DOCS_CHMOD, [d.words(dir), ji(448)])
+    if name.len() == 0 { return }
+    for path in ["$dir/$name.json", "$dir/$name.json.bak"] {
+        if d.yes(d.make(DOCS_FILE, [d.words(path)]), DOCS_EXISTS, [0]) { d.still_run(DOCS_CHMOD, [d.words(path), ji(384)]) }
+    }
+}
+
+/// A document was read, written or listed.
+pub fn DroidHost.docs_done<S, Msg>(mut h: DroidHost<S, Msg>, mut w: Wire, at: u64) needs { Vm, std.Unsafe } {
+    let j = job_at(at)
+    if j.token != 0 {
+        let body = if j.result != 0 { h.d.str(j.result) } else { "" }
+        reply_later(mut w, j.token.to_u32(), j.status > 0, body)
+    }
+    if j.slot == DOC_WRITE && j.status == 0 {
+        let name = h.d.str(h.d.item(j.words, 1))
+        w.word(EV_DOC_FAILED)
+        w.str(name)
+    }
+    h.d.end_job(at)
+}
+
+/// Finishes what waits before the app leaves the screen, so a write is on the disk before Android may end it.
+pub fn DroidHost.docs_flush<S, Msg>(mut h: DroidHost<S, Msg>) needs { Vm, std.Unsafe } {
+    let pool = h.docs.pool
+    if pool == 0 { return }
+    let d = h.d
+    d.run(pool, DOCS_SHUT, [0])
+    let seconds = d.constant(c"java/util/concurrent/TimeUnit", c"SECONDS", c"Ljava/util/concurrent/TimeUnit;")
+    let _ = d.yes(pool, DOCS_WAIT, [ji(10), seconds])
+    d.let_go(pool)
+    h.docs.pool = 0
+}

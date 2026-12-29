@@ -28,7 +28,21 @@ priv const NET_PIECE: u64 = 16384
 
 /// Asks and waits for the whole answer, so never on the main thread. `stop` is from `net_stopper`, or 0 when nobody will stop it.
 pub fn Droid.net_fetch(d: Droid, ask: NetAsk, stop: u64) -> NetAnswer needs { Vm, std.Unsafe } {
-    if net_host(ask.url) == "" { return NetAnswer { why: "address" } }
+    let bad = stream_url_ok(ask.url)
+    if bad != .Nothing { return NetAnswer { why: bad.word() } }
+    let token_text = if ask.token.len() > 0 {
+        ask.token.clone()
+    } else if ask.secret.len() > 0 { d.secret_plain(ask.secret) } else { "" }
+    if ask.secret.len() > 0 && ask.token.len() == 0 && token_text.len() == 0 { return NetAnswer { why: "insecure" } }
+    let body_text = if ask.body_secret.len() > 0 {
+        let body_token = d.secret_plain(ask.body_secret)
+        if body_token.len() == 0 { return NetAnswer { why: "insecure" } }
+        let text = net_secret_body(ask.body, body_token)
+        if ask.body_secret_forget { d.secret_forget(ask.body_secret) }
+        text
+    } else { ask.body.clone() }
+    let (headers, hwhy) = stream_headers(ask.headers, token_text)
+    if hwhy != .Nothing { return NetAnswer { why: hwhy.word() } }
     let fault: u64 = 0
     let link = d.obj(d.make(NEW_URL, [d.words(ask.url)]), URL_OPEN, [0])
     if link == 0 { return NetAnswer { why: "address" } }
@@ -37,14 +51,16 @@ pub fn Droid.net_fetch(d: Droid, ask: NetAsk, stop: u64) -> NetAnswer needs { Vm
     let quiet = std.num.min(ask.silence(NET_QUIET), 86400.0) * 1000.0
     d.run(link, HTTP_WAIT, [ji(std.num.max(std.num.min(quiet, NET_CONNECT), 1.0).to_i32())])
     d.run(link, HTTP_READ_WAIT, [ji(std.num.max(quiet, 1.0).to_i32())])
+    d.run(link, STREAM_REDIRECTS, [0])
+    d.run(link, STREAM_NOCACHE, [1])
     d.run(link, HTTP_METHOD, [d.words(ask.method)])
-    for h in ask.headers { d.run(link, HTTP_HEADER, [d.words(h.0), d.words(h.1)]) }
+    for h in headers { d.run(link, HTTP_HEADER, [d.words(h.0), d.words(h.1)]) }
     // Android has nothing to end before it begins to connect, so look once more.
     if stop != 0 && !d.yes(stop, NET_STOP_FIRST, [link, link]) { return NetAnswer { why: "broken" } }
     if ask.has_body {
         d.run(link, HTTP_OUT, [1])
         let out = d.attempt(link, HTTP_BODY, JAVA_OBJECT, [0], mut fault)
-        if fault == 0 { let _ = d.attempt(out, OUT_WRITE, JAVA_NOTHING, [d.obj(d.words(ask.body), TEXT_BYTES, [0])], mut fault) }
+        if fault == 0 { let _ = d.attempt(out, OUT_WRITE, JAVA_NOTHING, [d.obj(d.words(body_text), TEXT_BYTES, [0])], mut fault) }
         if fault == 0 { let _ = d.attempt(out, OUT_CLOSE, JAVA_NOTHING, [0], mut fault) }
         if fault != 0 { return d.net_failed(link, fault) }
     }

@@ -715,6 +715,28 @@ priv fn without_job(list: Vec<u64>, at: u64) -> Vec<u64> {
     out
 }
 
+/// Removes a secret from the store on the worker thread, after its one request has read it.
+pub fn Droid.secret_forget(d: Droid, name: str) needs { Vm, std.Unsafe } {
+    let own = d.words("$SAFE_KEY.${name}")
+    let store = d.still(STORE, [d.words("AndroidKeyStore")])
+    d.run(store, STORE_LOAD, [0])
+    d.safe_drop(store, d.words(name), own)
+}
+
+/// Reads a secret kept without a lock, or "" when there is none or the phone cannot give it back (for example after a restore lost its key).
+/// Runs on a worker thread and never logs the value.
+pub fn Droid.secret_plain(d: Droid, name: str) -> str needs { Vm, std.Unsafe } {
+    let store = d.still(STORE, [d.words("AndroidKeyStore")])
+    d.run(store, STORE_LOAD, [0])
+    let text = d.str(d.obj(d.safe_file(SAFE_FILE), PREF_GET, [d.words(name), 0]))
+    if text.len() == 0 || !d.yes(store, STORE_HAS, [d.words(SAFE_KEY)]) { return "" }
+    let key = d.obj(store, STORE_KEY, [d.words(SAFE_KEY), 0])
+    if key == 0 { return "" }
+    let bytes = d.safe_open(key, text)
+    if bytes == 0 { return "" }
+    d.str(d.make(TEXT_OF, [bytes, d.words("UTF-8")]))
+}
+
 /// On the thread of the work.
 priv fn Droid.person_safe(d: Droid, mut j: Job) needs { Vm, std.Unsafe } {
     let name = d.item(j.words, 0)
@@ -751,6 +773,10 @@ priv fn Droid.person_safe(d: Droid, mut j: Job) needs { Vm, std.Unsafe } {
             if bytes != 0 {
                 j.result = d.hold(d.make(TEXT_OF, [bytes, d.words("UTF-8")]))
                 ok = j.result != 0
+            } else if j.slot == JOB_READ {
+                // A key lost after a restore, or a damaged file: for the app there is no such secret.
+                j.status = JOB_EMPTY
+                return
             }
         }
     }

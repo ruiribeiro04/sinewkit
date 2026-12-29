@@ -109,3 +109,60 @@ test "shares, limits and shapes" {
     assert f[2] == at(0.0, 25.0, 200.0, 50.0)
     assert f[4] == at(0.0, 100.0, 200.0, 100.0)
 }
+
+test "a flex text in an auto-height row is measured at the width it gets" {
+    let f = laid() { mut v =>
+        v.row("r", Style {}) { mut v =>
+            v.text("t", "hello world", Style { flex: 1.0, max_width: 60.0 })
+        }
+    }
+    assert f[1].h == 40.0
+    assert f[2] == at(0.0, 0.0, 60.0, 40.0)
+}
+
+test "a flex column in a row wraps its text at the width it gets" {
+    let f = laid() { mut v =>
+        v.row("r", Style {}) { mut v =>
+            v.col("c", Style { flex: 1.0, max_width: 60.0 }) { mut v =>
+                v.text("t", "hello world", Style {})
+            }
+            v.space("side", Style { width: 40.0, height: 10.0 })
+        }
+    }
+    assert f[1].h == 40.0
+    assert f[2] == at(0.0, 0.0, 60.0, 40.0)
+    assert f[3] == at(0.0, 0.0, 60.0, 40.0)
+    assert f[5] == at(60.0, 15.0, 40.0, 10.0)
+}
+
+test "a row of wrapping chips measures each line" {
+    let f = laid() { mut v =>
+        v.row("r", Style { wrap: true, gap: 8.0, align: .Start }) { mut v =>
+            for i in 0u64..4u64 { v.text("$i", "chip", Style { padding_x: 12.0, padding_y: 6.0 }) }
+        }
+    }
+    // Each chip is 124 wide, three fit in 400 with the gaps, the fourth starts the second line.
+    assert f[1].h == 72.0
+    assert f[8].y == 40.0 && f[8].h == 32.0
+}
+
+test "centred multi-line text stays centred" {
+    let f = laid() { mut v =>
+        v.col("c", Style { align: .Center }) { mut v =>
+            v.text("t", "hello world", Style { max_width: 60.0 })
+        }
+    }
+    assert f[1].h == 40.0
+    assert f[2] == at(170.0, 0.0, 60.0, 40.0)
+}
+
+test "a text squeezed to no width is not measured one letter per line" {
+    let f = laid() { mut v =>
+        v.row("r", Style {}) { mut v =>
+            v.text("t", "hello world", Style { flex: 1.0 })
+            v.space("big", Style { width: 500.0 })
+        }
+    }
+    assert f[2].w == 0.0
+    assert f[2].h == 20.0
+}

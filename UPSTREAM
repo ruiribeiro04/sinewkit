@@ -1,0 +1,9 @@
+https://github.com/tuancookiez-hub/bone-native.git
+c93cfcf70958a81523ae0fb8c3ce2e07f9abe26f
+MIT, Copyright (c) 2026 tuancookiez-hub
+Source tree 1e38079c379ae4d9061beaf74a0b5b63a22016bc
+Identical source tree at 62e308b4627df822d3c3582d2ec6b8d4f42e28ba.
+
+The downstream workspace retains the runtime, mobile hosts, tooling and Hello.
+Upstream benchmarks, gallery, other examples and release automation are outside
+the supported subset. See CHANGELOG.md for downstream changes.

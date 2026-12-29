@@ -18,6 +18,7 @@ pub const P_DRAG: u32 = 7
 pub const P_PINCH: u32 = 8
 pub const P_SWIPE: u32 = 9
 pub const P_MOVED: u32 = 10
+pub const P_FRAME: u32 = 11
 
 pub struct Probe {
     id: Id = Id {}
@@ -28,6 +29,10 @@ pub struct Probe {
     x: f32 = 0.0
     y: f32 = 0.0
     flag: bool = false
+    /// For `P_STREAM`: 0 open, 1 bytes, 2 done, 3 failed.
+    event: u32 = 0
+    headers: Vec<(str, str)> = []
+    bytes: Vec<u8> = []
     drag: Drag = Drag {}
     pinch: Pinch = Pinch {}
     swipe: Swipe = .Left
@@ -55,6 +60,10 @@ pub struct Scroll {
     tail: f32 = 0.0
     /// How far the rows stand below their right place. See `View.learn`.
     slip: f32 = 0.0
+    /// The app wants to know when it is scrolled further than this. Below 0 it does not. See `View.scrolled`.
+    mark: f32 = -1.0
+    /// A header that stays at the top while the rows scroll.
+    sticky: bool = false
     /// The row that should be at the top, and whether the phone must be told where the page is.
     aim: u64 = NO_ROW
     push: bool = false
@@ -79,6 +88,7 @@ pub struct Task {
 pub const TASK_AFTER: u32 = 1
 pub const TASK_EVERY: u32 = 2
 pub const TASK_CALL: u32 = 3
+pub const TASK_STREAM: u32 = 4
 
 pub struct Reply {
     pub ok: bool
@@ -105,6 +115,9 @@ pub struct View<Msg> {
     sorts: Vec<Sorting> = []
     tabbed: Vec<Tabbed> = []
     swipes: Vec<SwipeWish> = []
+    /// Views that asked for frames, and open sheets that follow a finger.
+    frames: Vec<FrameWish> = []
+    sheets: Vec<SheetState> = []
     moving: bool = false
     turn: u32 = 0
     needs: u32 = 0
@@ -121,8 +134,13 @@ pub struct View<Msg> {
     /// What the app wants to hear when the sound starts or stops by itself.
     sound_on: u32 = NONE
     sound_off: u32 = NONE
+    /// What the app wants to hear when it comes to the front or leaves it.
+    front: u32 = NONE
+    away: u32 = NONE
     /// What the app wrote for `keep_state`.
     kept: str = ""
+    /// Pictures to warm for the next screen, see `View.warm`.
+    warm: Vec<str> = []
 }
 
 pub fn View.new<Msg>() -> View<Msg> { View<Msg> { tree: Tree { text: std.bytes.Bytes.new() } } }
@@ -140,7 +158,10 @@ pub fn View.start<Msg>(mut v: View<Msg>, env: Env) {
     v.slides = false
     v.sound_on = NONE
     v.sound_off = NONE
+    v.front = NONE
+    v.away = NONE
     v.pull = Pull {}
+    v.warm.clear()
     v.bar = .Auto
     v.top_bar = .None
     v.turn += 1
@@ -191,7 +212,7 @@ pub fn View.skips<Msg>(v: View<Msg>) -> bool {
     if v.probe.kind == P_NONE { return false }
     if v.reply is .Some(_) { return true }
     // News belongs to no view, so it looks everywhere.
-    if v.probe.kind == P_NEWS || HAS_KEEP && v.probe.kind >= P_KEEP { return false }
+    if v.probe.kind == P_NEWS || v.probe.kind == P_DOC_FAILED || HAS_KEEP && v.probe.kind >= P_KEEP { return false }
     let id = v.parent_id()
     for t in v.probe.trail {
         if t == id { return false }

@@ -61,18 +61,22 @@ pub const D_SDK: u64 = 24
 /// Whether the finger that moves now is pulling the page.
 pub const D_PULL: u64 = 25
 pub const D_ROLE_CLASS: u64 = 26
+/// How many JNI calls failed, so a host can send a property again.
+pub const D_FAILS: u64 = 28
 priv const FOUND: u64 = 32
 /// Our other classes, and Java itself, for threads that it does not know.
-pub const D_KEYS: u64 = 3000
-pub const D_NEWS: u64 = 3001
-pub const D_VM: u64 = 3002
+pub const D_KEYS: u64 = 7000
+pub const D_NEWS: u64 = 7001
+pub const D_VM: u64 = 7002
 /// One helper of the screen reader for each kind of view: six roles, and for each no switch, off and on.
-pub const D_ROLES: u64 = 3003
+pub const D_ROLES: u64 = 7003
 /// The threads that fetch things from the internet.
-pub const D_POOL: u64 = 3040
+pub const D_POOL: u64 = 7040
 /// From here on the classes that are kept, each at the number of its method.
-pub const D_HOMES: u64 = 3072
-pub const D_WORDS: u64 = 6040
+pub const D_HOMES: u64 = 7072
+/// One bit for each call site that already wrote to the log: 7000 sites, 110 words.
+pub const D_SEEN: u64 = 14072
+pub const D_WORDS: u64 = 14184
 
 /// Android as one thread sees it: the table of this thread, and the app's memory.
 @derive(Copy)
@@ -88,17 +92,58 @@ priv fn Droid.f(d: Droid, n: u64) -> u64 needs { std.Unsafe } {
     std.ffi.MutPtr.from_raw<u64>(table + n * 8).read()
 }
 
-/// After a call that failed, Java refuses all others until its error is cleared.
+/// After a call that failed, Java refuses all others until its error is cleared. The error is cleared without its stack: one line per
+/// site is written by `report` instead.
 pub fn Droid.calm(d: Droid) -> bool needs { Vm, std.Unsafe } {
     if Vm.word1(d.f(228), d.env, 0) & 255 == 0 { return true }
-    Vm.none0(d.f(16), d.env)
     Vm.none0(d.f(17), d.env)
+    false
+}
+
+priv const LOG_E: Java = Java { at: 3806, on: c"android/util/Log", name: c"e", sig: c"(Ljava/lang/String;Ljava/lang/String;)I" }
+
+/// Whether this site is written to the log for the first time. One bit per call site.
+priv fn Droid.once(d: Droid, site: u64) -> bool needs { std.Unsafe } {
+    // Java methods use their own slot; the raw JNI calls sit above them.
+    let at = if site >= 20000 { 7000 + (site - 20000) } else { site }
+    let word = D_SEEN + at / 64
+    let bit = 1u64 << (at % 64).to_u32()
+    let v = d.get(word)
+    if v & bit != 0 { return false }
+    d.set(word, v | bit)
+    true
+}
+
+/// One line in the phone's log with the class and the method that failed, and no text of the person. A site is written once.
+priv fn Droid.report(d: Droid, site: u64, class: str, method: str) needs { Vm, std.Unsafe } {
+    if !d.once(site) { return }
+    d.set(D_FAILS, d.get(D_FAILS) + 1)
+    let msg = if class.len() > 0 { "${class}.${method}" } else { method.clone() }
+    let _ = d.still_int(LOG_E, [d.words("bone"), d.words(msg)])
+}
+
+/// A line in the log. Never a text of the person.
+pub fn Droid.say(d: Droid, text: str) needs { Vm, std.Unsafe } { let _ = d.still_int(LOG_E, [d.words("bone"), d.words(text)]) }
+/// How many calls failed since the app started.
+pub fn Droid.fails(d: Droid) -> u64 needs { std.Unsafe } { d.get(D_FAILS) }
+
+/// Clears an error and reports it once. False when the call failed.
+priv fn Droid.watch(d: Droid, site: u64, class: str, method: str) -> bool needs { Vm, std.Unsafe } {
+    if d.calm() { return true }
+    d.report(site, class, method)
+    false
+}
+
+priv fn Droid.watch_java(d: Droid, m: Java) -> bool needs { Vm, std.Unsafe } {
+    if d.calm() { return true }
+    if m.at == LOG_E.at { return false }
+    d.report(m.at, m.on.to_str() ?? "", m.name.to_str() ?? "")
     false
 }
 
 pub fn Droid.class(d: Droid, name: std.ffi.CStr) -> u64 needs { Vm, std.Unsafe } {
     let c = Vm.find(d.f(6), d.env, name)
-    let _ = d.calm()
+    if !d.calm() { d.report(20001, name.to_str() ?? "", "class") }
     c
 }
 
@@ -122,6 +167,7 @@ priv fn Droid.home(d: Droid, m: Java) -> u64 needs { Vm, std.Unsafe } {
     if kept == 0 { return class }
     d.set(D_HOMES + m.at, kept)
     let _ = Vm.word1(d.f(23), d.env, class)
+    let _ = d.watch(20036, "jni", "home")
     kept
 }
 
@@ -132,7 +178,7 @@ priv fn Droid.id(d: Droid, m: Java, still: bool) -> u64 needs { Vm, std.Unsafe }
     let class = if d.get(D_HOMES + m.at) != 0 { d.get(D_HOMES + m.at) } else { d.class(m.on) }
     if class == 0 { return 0 }
     let id = Vm.member(d.f(if still { 113 } else { 33 }), d.env, class, m.name, m.sig)
-    let _ = d.calm()
+    let _ = d.watch_java(m)
     d.set(FOUND + m.at, id)
     id
 }
@@ -141,14 +187,14 @@ pub fn Droid.obj(d: Droid, o: u64, m: Java, args: [u64]) -> u64 needs { Vm, std.
     let id = d.id(m, false)
     if o == 0 || id == 0 { return 0 }
     let r = Vm.call_word(d.f(36), d.env, o, id, args)
-    if d.calm() { r } else { 0 }
+    if d.watch_java(m) { r } else { 0 }
 }
 
 pub fn Droid.int(d: Droid, o: u64, m: Java, args: [u64]) -> i32 needs { Vm, std.Unsafe } {
     let id = d.id(m, false)
     if o == 0 || id == 0 { return 0 }
     let r = Vm.call_word(d.f(51), d.env, o, id, args)
-    if d.calm() { (r & 0xFFFF_FFFF).to_u32().to_i32() } else { 0 }
+    if d.watch_java(m) { (r & 0xFFFF_FFFF).to_u32().to_i32() } else { 0 }
 }
 
 /// A method that gives one sign of a text.
@@ -156,21 +202,21 @@ pub fn Droid.sign(d: Droid, o: u64, m: Java, args: [u64]) -> i32 needs { Vm, std
     let id = d.id(m, false)
     if o == 0 || id == 0 { return 0 }
     let r = Vm.call_word(d.f(45), d.env, o, id, args)
-    if d.calm() { (r & 0xFFFF).to_u32().to_i32() } else { 0 }
+    if d.watch_java(m) { (r & 0xFFFF).to_u32().to_i32() } else { 0 }
 }
 
 pub fn Droid.yes(d: Droid, o: u64, m: Java, args: [u64]) -> bool needs { Vm, std.Unsafe } {
     let id = d.id(m, false)
     if o == 0 || id == 0 { return false }
     let r = Vm.call_word(d.f(39), d.env, o, id, args)
-    d.calm() && r & 255 != 0
+    d.watch_java(m) && r & 255 != 0
 }
 
 pub fn Droid.float(d: Droid, o: u64, m: Java, args: [u64]) -> f32 needs { Vm, std.Unsafe } {
     let id = d.id(m, false)
     if o == 0 || id == 0 { return 0.0 }
     let r = Vm.call_float(d.f(57), d.env, o, id, args)
-    if d.calm() { r } else { 0.0 }
+    if d.watch_java(m) { r } else { 0.0 }
 }
 
 /// What a method called with `attempt` gives back.
@@ -193,7 +239,7 @@ pub fn Droid.attempt(d: Droid, o: u64, m: Java, gives: u64, args: [u64], mut fau
 /// An empty `byte[]`.
 pub fn Droid.new_bytes(d: Droid, n: u64) -> u64 needs { Vm, std.Unsafe } {
     let a = Vm.word1(d.f(176), d.env, n)
-    if d.calm() { a } else { 0 }
+    if d.watch(20002, "byte[]", "new") { a } else { 0 }
 }
 
 /// A `byte[]` with these bytes.
@@ -217,14 +263,14 @@ pub fn Droid.long(d: Droid, o: u64, m: Java, args: [u64]) -> i64 needs { Vm, std
     let id = d.id(m, false)
     if o == 0 || id == 0 { return 0 }
     let r = Vm.call_word(d.f(54), d.env, o, id, args)
-    if d.calm() { r.to_i64() } else { 0 }
+    if d.watch_java(m) { r.to_i64() } else { 0 }
 }
 
 pub fn Droid.run(d: Droid, o: u64, m: Java, args: [u64]) needs { Vm, std.Unsafe } {
     let id = d.id(m, false)
     if o == 0 || id == 0 { return }
     Vm.call_none(d.f(63), d.env, o, id, args)
-    let _ = d.calm()
+    let _ = d.watch_java(m)
 }
 
 /// `new` in Java.
@@ -232,7 +278,7 @@ pub fn Droid.make(d: Droid, m: Java, args: [u64]) -> u64 needs { Vm, std.Unsafe 
     let id = d.id(m, false)
     if id == 0 { return 0 }
     let r = Vm.call_word(d.f(30), d.env, d.home(m), id, args)
-    if d.calm() { r } else { 0 }
+    if d.watch_java(m) { r } else { 0 }
 }
 
 /// The method as the class `m.on` has it, whatever the class of `o` made of it: `super` in Java.
@@ -240,7 +286,7 @@ pub fn Droid.run_above(d: Droid, o: u64, m: Java, args: [u64]) needs { Vm, std.U
     let id = d.id(m, false)
     if o == 0 || id == 0 { return }
     Vm.call_above(d.f(93), d.env, o, d.home(m), id, args)
-    let _ = d.calm()
+    let _ = d.watch_java(m)
 }
 
 /// Methods that belong to the class itself.
@@ -248,21 +294,21 @@ pub fn Droid.still(d: Droid, m: Java, args: [u64]) -> u64 needs { Vm, std.Unsafe
     let id = d.id(m, true)
     if id == 0 { return 0 }
     let r = Vm.call_word(d.f(116), d.env, d.home(m), id, args)
-    if d.calm() { r } else { 0 }
+    if d.watch_java(m) { r } else { 0 }
 }
 
 pub fn Droid.still_int(d: Droid, m: Java, args: [u64]) -> i32 needs { Vm, std.Unsafe } {
     let id = d.id(m, true)
     if id == 0 { return 0 }
     let r = Vm.call_word(d.f(131), d.env, d.home(m), id, args)
-    if d.calm() { (r & 0xFFFF_FFFF).to_u32().to_i32() } else { 0 }
+    if d.watch_java(m) { (r & 0xFFFF_FFFF).to_u32().to_i32() } else { 0 }
 }
 
 pub fn Droid.still_yes(d: Droid, m: Java, args: [u64]) -> bool needs { Vm, std.Unsafe } {
     let id = d.id(m, true)
     if id == 0 { return false }
     let r = Vm.call_word(d.f(119), d.env, d.home(m), id, args)
-    d.calm() && r & 255 != 0
+    d.watch_java(m) && r & 255 != 0
 }
 
 /// For methods that answer with a long number, such as a time.
@@ -270,40 +316,40 @@ pub fn Droid.still_long(d: Droid, m: Java, args: [u64]) -> u64 needs { Vm, std.U
     let id = d.id(m, true)
     if id == 0 { return 0 }
     let r = Vm.call_word(d.f(134), d.env, d.home(m), id, args)
-    if d.calm() { r } else { 0 }
+    if d.watch_java(m) { r } else { 0 }
 }
 
 pub fn Droid.still_run(d: Droid, m: Java, args: [u64]) needs { Vm, std.Unsafe } {
     let id = d.id(m, true)
     if id == 0 { return }
     Vm.call_none(d.f(143), d.env, d.home(m), id, args)
-    let _ = d.calm()
+    let _ = d.watch_java(m)
 }
 
 pub fn Droid.int_field(d: Droid, o: u64, class: std.ffi.CStr, name: std.ffi.CStr) -> i32 needs { Vm, std.Unsafe } {
     let id = Vm.member(d.f(94), d.env, d.class(class), name, c"I")
-    if !d.calm() || o == 0 || id == 0 { return 0 }
+    if !d.watch(20003, class.to_str() ?? "", name.to_str() ?? "") || o == 0 || id == 0 { return 0 }
     (Vm.word2(d.f(100), d.env, o, id) & 0xFFFF_FFFF).to_u32().to_i32()
 }
 
 pub fn Droid.set_int_field(d: Droid, o: u64, class: std.ffi.CStr, name: std.ffi.CStr, v: i32) needs { Vm, std.Unsafe } {
     let id = Vm.member(d.f(94), d.env, d.class(class), name, c"I")
-    if d.calm() && o != 0 && id != 0 { Vm.none3(d.f(109), d.env, o, id, ji(v)) }
+    if d.watch(20004, class.to_str() ?? "", name.to_str() ?? "") && o != 0 && id != 0 { Vm.none3(d.f(109), d.env, o, id, ji(v)) }
 }
 
 pub fn Droid.set_bool_field(d: Droid, o: u64, class: std.ffi.CStr, name: std.ffi.CStr, v: bool) needs { Vm, std.Unsafe } {
     let id = Vm.member(d.f(94), d.env, d.class(class), name, c"Z")
-    if d.calm() && o != 0 && id != 0 { Vm.none3(d.f(105), d.env, o, id, jb(v)) }
+    if d.watch(20005, class.to_str() ?? "", name.to_str() ?? "") && o != 0 && id != 0 { Vm.none3(d.f(105), d.env, o, id, jb(v)) }
 }
 
 pub fn Droid.set_float_field(d: Droid, o: u64, class: std.ffi.CStr, name: std.ffi.CStr, v: f32) needs { Vm, std.Unsafe } {
     let id = Vm.member(d.f(94), d.env, d.class(class), name, c"F")
-    if d.calm() && o != 0 && id != 0 { Vm.set_float(d.f(111), d.env, o, id, v) }
+    if d.watch(20006, class.to_str() ?? "", name.to_str() ?? "") && o != 0 && id != 0 { Vm.set_float(d.f(111), d.env, o, id, v) }
 }
 
 pub fn Droid.float_field(d: Droid, o: u64, class: std.ffi.CStr, name: std.ffi.CStr) -> f32 needs { Vm, std.Unsafe } {
     let id = Vm.member(d.f(94), d.env, d.class(class), name, c"F")
-    if !d.calm() || o == 0 || id == 0 { return 0.0 }
+    if !d.watch(20007, class.to_str() ?? "", name.to_str() ?? "") || o == 0 || id == 0 { return 0.0 }
     Vm.field_float(d.f(102), d.env, o, id)
 }
 
@@ -311,22 +357,35 @@ pub fn Droid.float_field(d: Droid, o: u64, class: std.ffi.CStr, name: std.ffi.CS
 pub fn Droid.constant(d: Droid, class: std.ffi.CStr, name: std.ffi.CStr, sig: std.ffi.CStr) -> u64 needs { Vm, std.Unsafe } {
     let c = d.class(class)
     let id = Vm.member(d.f(144), d.env, c, name, sig)
-    if !d.calm() || id == 0 { return 0 }
+    if !d.watch(20008, class.to_str() ?? "", name.to_str() ?? "") || id == 0 { return 0 }
     Vm.word2(d.f(145), d.env, c, id)
 }
 
 /// Whether two references mean one object.
-pub fn Droid.same(d: Droid, a: u64, b: u64) -> bool needs { Vm, std.Unsafe } { Vm.word2(d.f(24), d.env, a, b) & 255 != 0 }
+pub fn Droid.same(d: Droid, a: u64, b: u64) -> bool needs { Vm, std.Unsafe } {
+    let r = Vm.word2(d.f(24), d.env, a, b)
+    let ok = d.watch(20010, "jni", "same")
+    ok && r & 255 != 0
+}
 
 /// Keeps an object after the present call from Android ends. `let_go` ends that.
-pub fn Droid.hold(d: Droid, o: u64) -> u64 needs { Vm, std.Unsafe } { if o == 0 { 0 } else { Vm.word1(d.f(21), d.env, o) } }
+pub fn Droid.hold(d: Droid, o: u64) -> u64 needs { Vm, std.Unsafe } {
+    if o == 0 { return 0 }
+    let r = Vm.word1(d.f(21), d.env, o)
+    if d.watch(20011, "jni", "hold") { r } else { 0 }
+}
 
-pub fn Droid.let_go(d: Droid, o: u64) needs { Vm, std.Unsafe } { if o != 0 { let _ = Vm.word1(d.f(22), d.env, o) } }
+pub fn Droid.let_go(d: Droid, o: u64) needs { Vm, std.Unsafe } {
+    if o != 0 { let _ = Vm.word1(d.f(22), d.env, o); let _ = d.watch(20012, "jni", "let_go") }
+}
 
 /// Objects found inside a frame go away with it.
-pub fn Droid.frame(d: Droid) needs { Vm, std.Unsafe } { let _ = Vm.word1(d.f(19), d.env, 64) }
+pub fn Droid.frame(d: Droid) needs { Vm, std.Unsafe } { let _ = Vm.word1(d.f(19), d.env, 64); let _ = d.watch(20013, "jni", "frame") }
 
-pub fn Droid.end_frame(d: Droid) needs { Vm, std.Unsafe } { let _ = Vm.word1(d.f(20), d.env, 0) }
+/// A smaller frame for a batch of views, so a big page cannot fill the table of local references.
+pub fn Droid.sub_frame(d: Droid) needs { Vm, std.Unsafe } { let _ = Vm.word1(d.f(19), d.env, 32); let _ = d.watch(20014, "jni", "sub_frame") }
+
+pub fn Droid.end_frame(d: Droid) needs { Vm, std.Unsafe } { let _ = Vm.word1(d.f(20), d.env, 0); let _ = d.watch(20015, "jni", "end_frame") }
 
 /// Java's texts are UTF-16.
 pub fn Droid.words(d: Droid, s: str) -> u64 needs { Vm, std.Unsafe } {
@@ -341,7 +400,8 @@ pub fn Droid.words(d: Droid, s: str) -> u64 needs { Vm, std.Unsafe } {
     }
     let n = out.len().to_i32()
     if n == 0 { out.push(0) }
-    Vm.text(d.f(163), d.env, out, n)
+    let r = Vm.text(d.f(163), d.env, out, n)
+    if d.watch(20016, "java/lang/String", "text") { r } else { 0 }
 }
 
 /// A Java text, or anything else with `toString`.
@@ -353,6 +413,7 @@ pub fn Droid.str(d: Droid, o: u64) -> str needs { Vm, std.Unsafe } {
     if n == 0 { return "" }
     let units = Vec.filled<u16>(n.to_u64(), 0u16)
     Vm.text_part(d.f(220), d.env, s, 0, n, mut units)
+    let _ = d.watch(20017, "java/lang/String", "text_part")
     let out = std.bytes.Bytes.with_capacity(units.len())
     let i: u64 = 0
     while i < units.len() {
@@ -369,21 +430,31 @@ pub fn Droid.str(d: Droid, o: u64) -> str needs { Vm, std.Unsafe } {
 
 pub fn Droid.list(d: Droid, class: std.ffi.CStr, items: [u64]) -> u64 needs { Vm, std.Unsafe } {
     let a = Vm.word3(d.f(172), d.env, items.len, d.class(class), 0)
+    if !d.watch(20018, class.to_str() ?? "", "list") { return 0 }
     for i in 0..items.len { Vm.none3(d.f(174), d.env, a, i, items[i]) }
+    let _ = d.watch(20019, class.to_str() ?? "", "list_item")
     a
 }
 
-pub fn Droid.item(d: Droid, list: u64, i: u64) -> u64 needs { Vm, std.Unsafe } { if list == 0 { 0 } else { Vm.word2(d.f(173), d.env, list, i) } }
+pub fn Droid.item(d: Droid, list: u64, i: u64) -> u64 needs { Vm, std.Unsafe } {
+    if list == 0 { return 0 }
+    let r = Vm.word2(d.f(173), d.env, list, i)
+    if d.watch(20020, "jni", "item") { r } else { 0 }
+}
 
 pub fn Droid.floats(d: Droid, v: [f32]) -> u64 needs { Vm, std.Unsafe } {
     let a = Vm.word1(d.f(181), d.env, v.len)
+    if !d.watch(20021, "jni", "floats") { return 0 }
     Vm.floats(d.f(213), d.env, a, 0, v.len.to_i32(), v)
+    let _ = d.watch(20022, "jni", "floats_put")
     a
 }
 
 pub fn Droid.ints(d: Droid, v: [i32]) -> u64 needs { Vm, std.Unsafe } {
     let a = Vm.word1(d.f(179), d.env, v.len)
+    if !d.watch(20023, "jni", "ints") { return 0 }
     Vm.ints(d.f(211), d.env, a, 0, v.len.to_i32(), v)
+    let _ = d.watch(20024, "jni", "ints_put")
     a
 }
 
@@ -391,6 +462,7 @@ pub fn Droid.ints(d: Droid, v: [i32]) -> u64 needs { Vm, std.Unsafe } {
 pub fn Droid.two(d: Droid, a: u64) -> (i32, i32) needs { Vm, std.Unsafe } {
     let out: [i32; 2] = [0, 0]
     Vm.ints_part(d.f(203), d.env, a, 0, 2, mut out)
+    let _ = d.watch(20025, "jni", "two")
     (out[0], out[1])
 }
 
@@ -423,13 +495,13 @@ pub struct Behind { pub name: str, pub types: str, pub call: u64 }
 
 /// Our classes in the app, which tools/classes.blood wrote: `Bone` hears all listeners, `Role` answers a screen reader, `Keys` and
 /// `News` hear the buttons outside the app, the headphones and the alarm, `Night` keeps the sound alive, `Main` is the page itself.
-pub fn Droid.teach(d: Droid, move bone: Behind, move role: Behind, move keys: Vec<Behind>, move news: Behind, move night: Behind, move page: Vec<Behind>) -> bool needs { Vm, std.Unsafe } {
+pub fn Droid.teach(d: Droid, bones: Vec<Behind>, role: Vec<Behind>, move keys: Vec<Behind>, move news: Behind, move night: Behind, move page: Vec<Behind>) -> bool needs { Vm, std.Unsafe } {
     let loader = d.hold(d.obj(d.get(D_ACTIVITY), LOADER, [0]))
-    let class = d.learn(loader, "bone.Bone", [move bone])
+    let class = d.learn(loader, "bone.Bone", bones)
     if class == 0 { return false }
     d.set(D_LOADER, loader)
     d.set(D_CLASS, class)
-    d.set(D_ROLE_CLASS, d.learn(loader, "bone.Role", [move role]))
+    d.set(D_ROLE_CLASS, d.learn(loader, "bone.Role", role))
     d.set(D_KEYS, d.learn(loader, "bone.Keys", keys))
     d.set(D_NEWS, d.learn(loader, "bone.News", [move news]))
     let _ = d.learn(loader, "bone.Night", [move night])
@@ -439,7 +511,7 @@ pub fn Droid.teach(d: Droid, move bone: Behind, move role: Behind, move keys: Ve
     d.set(D_VM, vm)
     let field = Vm.member(d.f(144), d.env, class, c"app", c"J")
     Vm.none3(d.f(160), d.env, class, field, d.at)
-    d.calm()
+    d.watch(20034, "bone/Bone", "app")
 }
 
 /// One class, for good.
@@ -455,7 +527,7 @@ priv fn Droid.learn(d: Droid, loader: u64, name: str, methods: Vec<Behind>) -> u
         std.ffi.MutPtr.from_raw<u64>(at + 16).write(methods[i].call)
     }
     let ok = Vm.word3(d.f(215), d.env, class, list, methods.len()) & 0xFFFF_FFFF == 0
-    if d.calm() && ok { d.hold(class) } else { 0 }
+    if d.watch(20035, name, "teach") && ok { d.hold(class) } else { 0 }
 }
 
 /// The app's memory, if its process was here before. `d` needs only the activity in its own.
@@ -484,20 +556,47 @@ pub struct Ear { pub at: u64, pub kind: u32, pub what: u64 }
 pub fn Droid.listener(d: Droid, face: std.ffi.CStr, kind: u32, what: u64) -> u64 needs { Vm, std.Unsafe } {
     let bone = d.ear(d.get(D_CLASS), kind, what)
     let faces = Vm.word3(d.f(172), d.env, 1, d.home(FIX_CLASS), d.class(face))
+    if !d.watch(20033, face.to_str() ?? "", "listener") { return 0 }
     d.still(NEW_PROXY, [d.get(D_LOADER), faces, bone])
 }
 
 /// The type of the field `id` of our classes: `long[]`.
 priv const EAR_LIST: std.ffi.CStr = c"[J"
 
+/// An object of one of the app's own classes, found through its loader: a native thread may not know the app's classes by itself.
+pub fn Droid.make_own(d: Droid, name: str, sig: std.ffi.CStr, args: [u64]) -> u64 needs { Vm, std.Unsafe } {
+    let loader = d.get(D_LOADER)
+    if loader == 0 { return 0 }
+    let class = d.obj_quiet(loader, LOAD, [d.words(name)])
+    if class == 0 { return 0 }
+    let id = Vm.member(d.f(33), d.env, class, c"<init>", sig)
+    if !d.watch(20037, name, "<init>") || id == 0 { return 0 }
+    let r = Vm.call_word(d.f(30), d.env, class, id, args)
+    if d.watch(20038, name, "<init>") { r } else { 0 }
+}
+
+/// Calls a method of one of the app's own classes on `o`.
+pub fn Droid.run_own(d: Droid, name: str, method: std.ffi.CStr, sig: std.ffi.CStr, o: u64, args: [u64]) needs { Vm, std.Unsafe } {
+    let loader = d.get(D_LOADER)
+    if loader == 0 || o == 0 { return }
+    let class = d.obj_quiet(loader, LOAD, [d.words(name)])
+    if class == 0 { return }
+    let id = Vm.member(d.f(33), d.env, class, method, sig)
+    if !d.watch(20039, name, method.to_str() ?? "") || id == 0 { return }
+    Vm.call_none(d.f(63), d.env, o, id, args)
+    let _ = d.watch(20040, name, method.to_str() ?? "")
+}
+
 /// An object of one of our classes, with a note of what it stands for.
 pub fn Droid.ear(d: Droid, class: u64, kind: u32, what: u64) -> u64 needs { Vm, std.Unsafe } {
     let list = Vm.word1(d.f(180), d.env, 3)
-    if !d.calm() || list == 0 { return 0 }
+    if !d.watch(20026, "jni", "ear") || list == 0 { return 0 }
     Vm.longs(d.f(212), d.env, list, 0, 3, [d.at, kind.to_u64(), what])
+    let _ = d.watch(20027, "jni", "ear_longs")
     let bone = Vm.word1(d.f(27), d.env, class)
-    if d.calm() && bone != 0 { Vm.none3(d.f(104), d.env, bone, Vm.member(d.f(94), d.env, class, c"id", EAR_LIST), list) }
+    if d.watch(20028, "jni", "ear_new") && bone != 0 { Vm.none3(d.f(104), d.env, bone, Vm.member(d.f(94), d.env, class, c"id", EAR_LIST), list) }
     let _ = Vm.word1(d.f(23), d.env, list)
+    let _ = d.watch(20029, "jni", "ear_let_go")
     bone
 }
 
@@ -509,9 +608,9 @@ pub fn Droid.teller(d: Droid, name: str, kind: u32, what: u64) -> u64 needs { Vm
     let class = d.obj_quiet(loader, LOAD, [d.words(name)])
     if class == 0 { return 0 }
     let make = Vm.member(d.f(33), d.env, class, c"<init>", c"(Ljava/lang/reflect/InvocationHandler;)V")
-    if !d.calm() || make == 0 { return 0 }
+    if !d.watch(20030, name, "<init>") || make == 0 { return 0 }
     let o = Vm.call_word(d.f(30), d.env, class, make, [d.ear(d.get(D_CLASS), kind, what)])
-    if d.calm() { o } else { 0 }
+    if d.watch(20031, name, "<init>") { o } else { 0 }
 }
 
 /// Which method of a `teller` was called.
@@ -534,6 +633,7 @@ pub fn ear_of(env: u64, this: u64) -> Ear needs { Vm, std.Unsafe } {
     let list = Vm.word2(d.f(95), env, this, Vm.member(d.f(94), env, class, c"id", EAR_LIST))
     let word: [u64; 3] = [0, 0, 0]
     if list != 0 { Vm.longs_part(d.f(204), env, list, 0, 3, mut word) }
+    let _ = d.watch(20032, "bone", "ear_of")
     Ear { at: word[0], kind: word[1].to_u32(), what: word[2] }
 }
 

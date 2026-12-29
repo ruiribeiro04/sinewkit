@@ -1,0 +1,143 @@
+/// Documents of the app: texts that must never be lost, each a file of its own in the app's private folder. A document is replaced as a whole,
+/// and after a sudden end of the app it is either the old one or the new one.
+namespace bone
+
+/// Reads a document once. `reply.ok` is false when it could not be read. A document that was never written is ok, and empty. When the main
+/// file is unreadable and the previous one is there, the previous one is given.
+pub fn View.doc<Msg>(mut v: View<Msg>, key: str, name: str, send: |move Reply| -> Msg) {
+    v.call(key, "docs", "read", std.json.encode<Vec<str>>([name.clone()]), send)
+}
+
+/// The names of all documents, as a JSON list of texts. `reply.body` holds it.
+pub fn View.doc_list<Msg>(mut v: View<Msg>, key: str, send: |move Reply| -> Msg) {
+    v.call(key, "docs", "list", "[]", send)
+}
+
+/// Writes a document. If it cannot be written, it is tried once more; when that fails too, `View.on_doc_failed` hears its name.
+pub fn Cmds.doc_write<Msg>(mut c: Cmds<Msg>, name: str, text: str) { c.call("docs", "write", std.json.encode<Vec<str>>([name.clone(), text.clone()])) }
+
+/// Hears the name of a document that could not be written, after a retry. The app can tell the person and try again.
+pub const P_DOC_FAILED: u32 = 13
+
+pub fn View.on_doc_failed<Msg>(mut v: View<Msg>, send: |move str| -> Msg) {
+    if v.probe.kind == P_DOC_FAILED && v.reply is .None { v.reply = .Some(send(v.probe.text.clone())) }
+}
+
+pub fn Cmds.doc_forget<Msg>(mut c: Cmds<Msg>, name: str) { c.call("docs", "forget", std.json.encode<Vec<str>>([name.clone()])) }
+
+/// Whether a document may have this name: one or more of a to z, 0 to 9 and the dash. Nothing else, so a name can never be a path.
+pub fn docs_name_ok(name: str) -> bool {
+    if name.len() == 0 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    true
+}
+
+/// What is at one of the two files of a document.
+@derive(Copy, Eq)
+pub enum DocRead { Missing, Readable, Broken }
+
+/// What a document reads as.
+pub enum DocChoice { Empty, Text(str), Broken }
+
+/// Picks the main file when it can be read, otherwise the previous one when that can, and `Empty` only when neither exists.
+pub fn docs_choose(main: DocRead, move main_text: str, bak: DocRead, move bak_text: str) -> DocChoice {
+    if main is .Readable { return .Text(main_text) }
+    if bak is .Readable { return .Text(bak_text) }
+    if main is .Missing && bak is .Missing { return .Empty }
+    .Broken
+}
+
+pub fn docs_dir(base: str) -> str { "$base/docs" }
+
+/// Reads one file, telling a missing one from one that is there but cannot be read.
+priv fn docs_peek(path: str) -> (DocRead, str) needs { std.sys.Fs } {
+    let there = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+    if !there { return (.Missing, "") }
+    let good = true
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => { good = false; "" }
+        std.Malformed { .. } => { good = false; "" }
+    }
+    if !good { (.Broken, "") } else { (.Readable, move text) }
+}
+
+/// Reads a document: the main file, or the previous one when the main file cannot be read. Never fails: a broken pair says so.
+pub fn docs_read_file(base: str, name: str) -> (DocRead, str) needs { std.sys.Fs } {
+    if !docs_name_ok(name) { return (.Broken, "") }
+    let dir = docs_dir(base)
+    let (mk, mt) = docs_peek("$dir/$name.json")
+    if mk is .Readable { return (.Readable, move mt) }
+    let (bk, bt) = docs_peek("$dir/$name.json.bak")
+    match docs_choose(mk, move mt, bk, move bt) {
+        .Empty => (.Missing, "")
+        .Text(t) => (.Readable, move t)
+        .Broken => (.Broken, "")
+    }
+}
+
+/// Whether the main file is whole: readable, non-empty UTF-8. A broken or missing one never replaces a good `.bak`.
+priv fn docs_whole(path: str) -> bool needs { std.sys.Fs } {
+    let (how, text) = docs_peek(path)
+    how is .Readable && text.len() > 0
+}
+
+/// Writes a document: a temporary file, flushed to stable storage, the old main file kept as `.bak` when it is whole, then a rename. False when anything failed.
+pub fn docs_write_file(base: str, name: str, text: str) -> bool needs { std.sys.Fs } {
+    if !docs_name_ok(name) { return false }
+    let dir = docs_dir(base)
+    let tmp = "$dir/$name.json.tmp"
+    let main = "$dir/$name.json"
+    let bak = "$dir/$name.json.bak"
+    let ok = true
+    try {
+        if !std.sys.Fs.exists(dir)? { std.sys.Fs.make_dir_all(dir)? }
+        let fd = std.sys.Fs.open(tmp, .Truncate)?
+        let wrote = true
+        try {
+            std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+            std.sys.Fs.sync(fd, .Stable)?
+        } catch { std.sys.IoError { .. } => { wrote = false } }
+        std.sys.Fs.close_quiet(fd)
+        if !wrote { return false }
+        if docs_whole(main) { std.sys.Fs.rename(main, bak)? }
+        std.sys.Fs.rename(tmp, main)?
+        // Some Android filesystems refuse fsync of a directory. The file itself was flushed before the rename.
+        let _ = try { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?; true } catch { std.sys.IoError { .. } => false }
+    } catch { std.sys.IoError { .. } => { ok = false } }
+    if !ok { let _ = try { std.sys.Fs.remove(tmp)?; true } catch { std.sys.IoError { .. } => false } }
+    ok
+}
+
+/// Removes a document and its previous one. A missing file is already gone.
+pub fn docs_forget_file(base: str, name: str) -> bool needs { std.sys.Fs } {
+    if !docs_name_ok(name) { return false }
+    let dir = docs_dir(base)
+    let ok = true
+    for path in ["$dir/$name.json", "$dir/$name.json.bak", "$dir/$name.json.tmp"] {
+        try {
+            if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        } catch { std.sys.IoError { .. } => { ok = false } }
+    }
+    ok
+}
+
+/// The names of all documents in the folder, sorted. A missing folder has none.
+pub fn docs_list_files(base: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let dir = docs_dir(base)
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return names }
+    for e in entries {
+        if !e.name.ends_with(".json") { continue }
+        let stem = e.name[0..e.name.len() - 5].clone()
+        if docs_name_ok(stem) { names.push(move stem) }
+    }
+    names.sort()
+    move names
+}
+
+/// Gives back everything the app ever kept: documents, pictures, secrets, notifications. Android then ends the app, and it starts anew when it
+/// is opened again. Nothing on the iPhone, which has no such call.
+pub fn Cmds.wipe_all<Msg>(mut c: Cmds<Msg>) { c.call("docs", "wipe", "[]") }

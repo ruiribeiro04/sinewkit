@@ -1,6 +1,0 @@
-Package {
-    name: "reach"
-    version: "0.1.0"
-    entry: "reach.main"
-    deps: [Dep { name: "bone", source: .Path { path: "../../bone" }, allow_ffi: true }]
-}

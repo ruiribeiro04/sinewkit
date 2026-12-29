@@ -1,0 +1,77 @@
+/// What a text field and a screen reader need from Android, and the small calls that carry them.
+namespace bone
+
+pub const INPUT_RECT: Java = Java { at: 3600, on: c"android/graphics/Rect", name: c"<init>", sig: c"(IIII)V" }
+pub const REQUEST_RECT: Java = Java { at: 3601, on: c"android/view/View", name: c"requestRectangleOnScreen", sig: c"(Landroid/graphics/Rect;)Z" }
+pub const SET_AUTOFILL: Java = Java { at: 3602, on: c"android/view/View", name: c"setImportantForAutofill", sig: c"(I)V" }
+pub const SET_AUTOFILL_HINTS: Java = Java { at: 3603, on: c"android/view/View", name: c"setAutofillHints", sig: c"([Ljava/lang/String;)V" }
+pub const SET_LIVE: Java = Java { at: 3604, on: c"android/view/View", name: c"setAccessibilityLiveRegion", sig: c"(I)V" }
+pub const INFO_STATE: Java = Java { at: 3605, on: c"android/view/accessibility/AccessibilityNodeInfo", name: c"setStateDescription", sig: c"(Ljava/lang/CharSequence;)V" }
+pub const SET_TAG_KEY: Java = Java { at: 3606, on: c"android/view/View", name: c"setTag", sig: c"(ILjava/lang/Object;)V" }
+pub const GET_TAG_KEY: Java = Java { at: 3607, on: c"android/view/View", name: c"getTag", sig: c"(I)Ljava/lang/Object;" }
+pub const GET_SEL_START: Java = Java { at: 3608, on: c"android/widget/EditText", name: c"getSelectionStart", sig: c"()I" }
+pub const GET_SEL_END: Java = Java { at: 3609, on: c"android/widget/EditText", name: c"getSelectionEnd", sig: c"()I" }
+pub const SET_SEL_RANGE: Java = Java { at: 3610, on: c"android/widget/EditText", name: c"setSelection", sig: c"(II)V" }
+pub const SET_FILTERS: Java = Java { at: 3611, on: c"android/widget/TextView", name: c"setFilters", sig: c"([Landroid/text/InputFilter;)V" }
+pub const NEW_LENGTH_FILTER: Java = Java { at: 3612, on: c"android/text/InputFilter$$LengthFilter", name: c"<init>", sig: c"(I)V" }
+pub const SET_HIGHLIGHT: Java = Java { at: 3613, on: c"android/widget/TextView", name: c"setHighlightColor", sig: c"(I)V" }
+pub const SET_CURSOR_DRAWABLE: Java = Java { at: 3614, on: c"android/widget/TextView", name: c"setTextCursorDrawable", sig: c"(Landroid/graphics/drawable/Drawable;)V" }
+pub const SET_SELECT_HANDLE: Java = Java { at: 3615, on: c"android/widget/TextView", name: c"setTextSelectHandle", sig: c"(Landroid/graphics/drawable/Drawable;)V" }
+pub const SET_SHAPE_SIZE: Java = Java { at: 3616, on: c"android/graphics/drawable/GradientDrawable", name: c"setSize", sig: c"(II)V" }
+pub const SET_ATTRS: Java = Java { at: 3618, on: c"android/view/Window", name: c"setAttributes", sig: c"(Landroid/view/WindowManager$$LayoutParams;)V" }
+pub const WINDOW_ATTRS: Java = Java { at: 3619, on: c"android/view/Window", name: c"getAttributes", sig: c"()Landroid/view/WindowManager$$LayoutParams;" }
+pub const SET_NAV_CONTRAST: Java = Java { at: 3620, on: c"android/view/Window", name: c"setNavigationBarContrastEnforced", sig: c"(Z)V" }
+pub const SET_STATUS_CONTRAST: Java = Java { at: 3621, on: c"android/view/Window", name: c"setStatusBarContrastEnforced", sig: c"(Z)V" }
+pub const SET_FOCUSABLE: Java = Java { at: 3622, on: c"android/view/View", name: c"setFocusable", sig: c"(Z)V" }
+pub const IS_FOCUSED: Java = Java { at: 3625, on: c"android/view/View", name: c"isFocused", sig: c"()Z" }
+pub const GET_LABEL: Java = Java { at: 3627, on: c"android/view/View", name: c"getContentDescription", sig: c"()Ljava/lang/CharSequence;" }
+pub const SET_HORIZ_SCROLL: Java = Java { at: 3628, on: c"android/widget/TextView", name: c"setHorizontallyScrolling", sig: c"(Z)V" }
+pub const SEND_EVENT: Java = Java { at: 3629, on: c"android/view/View", name: c"sendAccessibilityEvent", sig: c"(I)V" }
+
+/// Keys of the small notes kept on a view for the screen reader. The high byte is not zero, as Android wants of a tag key.
+pub const TAG_STATE: i32 = 0x7F0F_0001
+pub const TAG_ACTIONS: i32 = 0x7F0F_0002
+pub const TAG_SLOT: i32 = 0x7F0F_0003
+/// The first action of a view that is not a long press.
+pub const ACTION_BASE: i32 = 0x1000
+
+/// The length of a text as Java counts it, in UTF-16 units.
+pub fn utf16_len(s: str) -> i32 {
+    let n: i32 = 0
+    for c: u32 in s.chars() { n += if c >= 0x10000 { 2 } else { 1 } }
+    n
+}
+
+/// Sets the text of a field when it is not what is there already, keeping the cursor where it was while the person types and
+/// keeping composing text alive. `a` and `b` are the wanted selection, or -1 to keep it (or put it at the end when unfocused).
+pub fn DroidHost.field_text<S, Msg>(mut h: DroidHost<S, Msg>, o: u64, want: str, a: i32, b: i32) needs { Vm, std.Unsafe } {
+    let d = h.d
+    let current = d.str(d.obj(o, GET_TEXT, [0]))
+    if want == current { return }
+    let focused = d.yes(o, IS_FOCUSED, [0])
+    let old_a = d.int(o, GET_SEL_START, [0])
+    let old_b = d.int(o, GET_SEL_END, [0])
+    d.run(o, SET_TEXT, [d.words(want)])
+    let len = utf16_len(want)
+    let (to_a, to_b) = if a >= 0 {
+        (std.num.min(a, len), std.num.min(if b >= 0 { b } else { a }, len))
+    } else if focused && old_a >= 0 {
+        (std.num.min(old_a, len), std.num.min(std.num.max(old_b, old_a), len))
+    } else {
+        (len, len)
+    }
+    if to_a != d.int(o, GET_SEL_START, [0]) || to_b != d.int(o, GET_SEL_END, [0]) { d.run(o, SET_SEL_RANGE, [ji(to_a), ji(to_b)]) }
+}
+
+/// Shows the focused field above the keyboard.
+pub fn Droid.scroll_to_focus(d: Droid) needs { Vm, std.Unsafe } {
+    let root = d.get(D_ROOT)
+    if root == 0 { return }
+    let focused = d.obj(root, FIND_FOCUS, [0])
+    if focused == 0 { return }
+    let w = d.int(focused, WIDTH, [0])
+    let h = d.int(focused, HEIGHT, [0])
+    if w <= 0 || h <= 0 { return }
+    let rect = d.make(INPUT_RECT, [ji(0), ji(0), ji(w), ji(h)])
+    let _ = d.yes(focused, REQUEST_RECT, [rect])
+}

@@ -1,6 +1,6 @@
 namespace bone
 
-priv fn View.task<Msg>(mut v: View<Msg>, key: str, kind: u32, sig: u64) -> u64 {
+pub fn View.task<Msg>(mut v: View<Msg>, key: str, kind: u32, sig: u64) -> u64 {
     let id = v.id(key)
     let parent = v.parent()
     v.tasks.push(Task { id, parent, sig, kind })
@@ -45,6 +45,16 @@ pub struct Request {
     /// So many seconds the whole request may take, from the asking to the last byte. 0 is as usual: up to five minutes, but less when the
     /// server says nothing for a while.
     pub timeout: f32 = 0.0
+    /// Seconds without a byte from the server. 0 takes `timeout` when it is set, or the usual wait. For `View.stream`.
+    pub silence: f32 = 0.0
+    /// The name of a secret of the secret store that goes into `Authorization: Bearer ...`. Never put a token in `headers`.
+    pub secret: str = ""
+    /// The name of a secret of the secret store that replaces `{{secret}}` in `body`, on the worker thread. Never put a password or token in `body`.
+    pub body_secret: str = ""
+    /// When true, the body secret is removed from the secret store as soon as the worker has put it into the request.
+    pub body_secret_forget: bool = false
+    /// A bearer token held in memory for one request only (the sign-out revoke). It is never stored or logged; prefer `secret`.
+    pub token: str = ""
 }
 
 pub fn View.fetch<Msg>(mut v: View<Msg>, key: str, req: Request, send: |move Reply| -> Msg) {
@@ -52,7 +62,7 @@ pub fn View.fetch<Msg>(mut v: View<Msg>, key: str, req: Request, send: |move Rep
     v.call(key, "http", "fetch", args) { move r => send(net_reply(move r)) }
 }
 
-fn Request.to_json(r: Request) -> str {
+pub fn Request.to_json(r: Request) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("[")
     quote(mut out, r.url)
@@ -65,6 +75,25 @@ fn Request.to_json(r: Request) -> str {
     if r.timeout > 0.0 {
         out.push_str(",\"timeout\":")
         quote(mut out, "${r.timeout}")
+    }
+    if r.silence > 0.0 {
+        out.push_str(",\"silence\":")
+        quote(mut out, "${r.silence}")
+    }
+    if r.secret.len() > 0 {
+        out.push_str(",\"secret\":")
+        quote(mut out, r.secret)
+    }
+    if r.body_secret.len() > 0 {
+        out.push_str(",\"bodySecret\":")
+        quote(mut out, r.body_secret)
+    }
+    if r.body_secret_forget {
+        out.push_str(",\"bodySecretForget\":\"1\"")
+    }
+    if r.token.len() > 0 {
+        out.push_str(",\"token\":")
+        quote(mut out, r.token)
     }
     out.push_str(",\"headers\":{")
     for i in 0..r.headers.len() {

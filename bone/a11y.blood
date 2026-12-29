@@ -1,0 +1,21 @@
+/// What a screen reader hears beyond a plain label: live regions, state, custom actions and what is only decoration.
+namespace bone
+
+/// Says that what is inside changes by itself, so a screen reader reads it again. Polite waits for the reader; assertive cuts in.
+pub fn View.live<Msg>(mut v: View<Msg>, polite: bool) { v.set_bool(v.parent(), K_LIVE_REGION, polite) }
+
+/// The state of a control in words, such as "2 of 5 chosen", read after its label.
+pub fn View.state<Msg>(mut v: View<Msg>, text: str) { v.set_str(v.parent(), K_A11Y_STATE, text) }
+
+/// A picture or shape that has no meaning of its own: a screen reader passes over it and everything inside.
+pub fn View.decorative<Msg>(mut v: View<Msg>) { v.set_bool(v.parent(), K_A11Y_DECORATIVE, true) }
+
+/// A heading. A screen reader can jump from one to the next.
+pub fn View.heading<Msg>(mut v: View<Msg>) { v.role(.Header) }
+
+/// A named action for a screen reader, such as "Delete", that sends `msg` when it is chosen. A view may have several.
+pub fn View.action<Msg>(mut v: View<Msg>, label: str, move msg: Msg) {
+    let i = v.parent()
+    v.set_bool(i, K_ACCESSIBLE, true)
+    v.tree.acts.push(Act { node: i, label: label.clone(), msg: v.keep(move msg) })
+}

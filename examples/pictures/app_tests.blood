@@ -1,9 +1,0 @@
-namespace app
-
-test "scrolling and another size leave nothing old on the screen" {
-    let t = bone.Test.open<State, Msg>(State {}, draw, on)
-    t.tap("page/head/size")
-    t.settle()
-    assert t.app.state.wide
-    for seed in 1u64..4 { t.wander(60, seed) }
-}

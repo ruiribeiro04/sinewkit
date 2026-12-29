@@ -1,0 +1,15 @@
+namespace bone
+
+test "a picked link names only a plain file in the picked folder" {
+    assert pick_link_path("/app/files/picked/", "file:picked/17-0.jpg") == "/app/files/picked/17-0.jpg"
+    assert pick_link_path("/app/files/picked/", "file:picked/A_b-c.1.pdf") == "/app/files/picked/A_b-c.1.pdf"
+    assert pick_link_path("/app/files/picked/", "file:picked/") == ""
+    assert pick_link_path("/app/files/picked/", "file:picked/.") == ""
+    assert pick_link_path("/app/files/picked/", "file:picked/..") == ""
+    assert pick_link_path("/app/files/picked/", "file:picked/../docs/prefs.json") == ""
+    assert pick_link_path("/app/files/picked/", "file:picked/docs/../prefs.json") == ""
+    assert pick_link_path("/app/files/picked/", "file:picked/a..b") == ""
+    assert pick_link_path("/app/files/picked/", "file:picked/a b") == ""
+    assert pick_link_path("/app/files/picked/", "file:picked/a\\b") == ""
+    assert pick_link_path("/app/files/picked/", "file:picked/secret/") == ""
+}

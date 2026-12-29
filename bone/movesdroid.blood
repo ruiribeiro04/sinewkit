@@ -31,12 +31,11 @@ pub fn DroidHost.finger_at<S, Msg>(h: DroidHost<S, Msg>, e: u64, i: i32, node: u
     let x = d.float(e, RAW_X, [0])
     let y = d.float(e, RAW_Y, [0])
     if i == 0 || node == NONE { return ((x / k).to_f64(), (y / k).to_f64()) }
-    // Android 9 tells only the first finger on the screen, and the others inside the view, which may be turned and scaled.
-    let s = h.app.view.tree.nodes[node.to_u64()].style
-    let dx = (d.float(e, X_IN, [ji(i)]) - d.float(e, X_IN, [0])) * s.scale
-    let dy = (d.float(e, Y_IN, [ji(i)]) - d.float(e, Y_IN, [0])) * s.scale
-    let turn = s.rotate * std.f32.PI / 180.0
-    (((x + dx * turn.cos() - dy * turn.sin()) / k).to_f64(), ((y + dx * turn.sin() + dy * turn.cos()) / k).to_f64())
+    // Android 9 tells only the first finger on the screen, and the others inside the view, which may be moved, scaled or turned.
+    let m = h.node_affine(node)
+    let dx = (d.float(e, X_IN, [ji(i)]) - d.float(e, X_IN, [0])) / k
+    let dy = (d.float(e, Y_IN, [ji(i)]) - d.float(e, Y_IN, [0])) / k
+    (((x + (m.a * dx + m.c * dy) * k) / k).to_f64(), ((y + (m.b * dx + m.d * dy) * k) / k).to_f64())
 }
 
 /// Views that keep their place but are not seen, and views above their neighbours.

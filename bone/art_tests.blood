@@ -1,0 +1,83 @@
+namespace bone
+
+priv fn art_a(picture: u64, w: u32, h: u32, bytes: u64) -> PicGot {
+    PicGot { picture, w, h, best: true, bytes, until: 1000 }
+}
+
+test "art shows the thumbnail while the full picture loads, then never takes the thumbnail again" {
+    let p = Pics {}
+    p.show_art(0, 1, "asset:t", "asset:f", false)
+    let ask = p.fit(0, 1, PicBox { w: 720, h: 1246 }, 10)
+    assert ask.load == 1 && ask.more.len() == 1
+    let thumb = p.came(ask.more[0], art_a(11, 240, 415, 400), 100_000, 11)
+    assert thumb.set == [PicSet { slot: 0, serial: 1, picture: 11 }]
+    let full = p.came(ask.load, art_a(12, 720, 1246, 3600), 100_000, 12)
+    assert full.set == [PicSet { slot: 0, serial: 1, picture: 12 }]
+    assert p.fit(0, 1, PicBox { w: 720, h: 1246 }, 13).load == 0
+    // A cached full picture is used in the same frame, without the thumbnail first.
+    p.show_art(1, 2, "asset:t", "asset:f", false)
+    let next = p.fit(1, 2, PicBox { w: 720, h: 1246 }, 14)
+    assert next.load == 0 && next.set == [PicSet { slot: 1, serial: 2, picture: 12 }]
+}
+
+test "a cached thumbnail stands in while the full picture loads" {
+    let p = Pics {}
+    p.show(5, 6, "asset:t", false)
+    let t = p.fit(5, 6, PicBox { w: 240, h: 415 }, 10)
+    let _ = p.came(t.load, art_a(11, 240, 415, 400), 100_000, 11)
+    p.show_art(0, 1, "asset:t", "asset:f", false)
+    let ask = p.fit(0, 1, PicBox { w: 720, h: 1246 }, 12)
+    assert ask.set == [PicSet { slot: 0, serial: 1, picture: 11 }]
+    assert ask.load != 0 && ask.more.is_empty()
+    let done = p.came(ask.load, art_a(12, 720, 1246, 3600), 100_000, 13)
+    assert done.set == [PicSet { slot: 0, serial: 1, picture: 12 }]
+}
+
+test "two views of one art share its loads and late pictures do not reach a changed view" {
+    let p = Pics {}
+    p.show_art(0, 1, "asset:t", "asset:f", false)
+    p.show_art(1, 2, "asset:t", "asset:f", false)
+    let ask = p.fit(0, 1, PicBox { w: 720, h: 1246 }, 10)
+    let other = p.fit(1, 2, PicBox { w: 720, h: 1246 }, 10)
+    assert other.load == 0 && other.more.is_empty()
+    // The first view changed before the answer came.
+    p.show_art(0, 3, "asset:t2", "asset:f2", true)
+    let done = p.came(ask.load, art_a(12, 720, 1246, 3600), 100_000, 11)
+    assert done.set == [PicSet { slot: 1, serial: 2, picture: 12 }]
+    let late = p.came(ask.more[0], art_a(11, 240, 415, 400), 100_000, 12)
+    assert late.set.is_empty() && late.keep
+}
+
+test "warm starts a bounded number of loads and skips what is cached or loading" {
+    let p = Pics {}
+    let names: Vec<str> = ["asset:a", "asset:b", "asset:c", "asset:d", "asset:e", "asset:f", "asset:g", "asset:h", "asset:i", "asset:j"]
+    let ask = p.warm(names, PicBox { fit: PIC_WHOLE }, 10)
+    assert ask.load == 1 && ask.more.len() == PIC_WARM - 1
+    let again = p.warm(["asset:a", "asset:k"], PicBox { fit: PIC_WHOLE }, 11)
+    // a is loading already; k is one new load.
+    assert again.load != 0 && again.more.is_empty()
+    let done = p.came(ask.load, art_a(1, 720, 1246, 100), 100_000, 12)
+    assert done.keep && done.set.is_empty() && p.bytes() == 100
+    let cached = p.warm(["asset:a"], PicBox { fit: PIC_WHOLE }, 13)
+    assert cached.load == 0 && cached.more.is_empty()
+}
+
+test "card and thumbnail boxes decode sharp at their own size" {
+    // 240x415 thumbnail and 720x1246 card, at density 3.
+    let small = pic_box(80.0, 415.0 / 3.0, 3.0, 1.0, S_COVER)
+    let large = pic_box(240.0, 1246.0 / 3.0, 3.0, 1.0, S_COVER)
+    assert pic_size(240, 415, small) == (240, 415, true)
+    assert pic_size(720, 1246, large) == (720, 1246, true)
+    // The full card is sampled down for the thumbnail, and the thumbnail is never enlarged as its source.
+    assert pic_sample(720, 1246, small) == (2, false)
+    assert pic_size(240, 415, large) == (240, 415, true)
+}
+
+test "picture addresses and sources are told apart" {
+    assert pic_kind("asset:cards/0.webp") == 1
+    assert pic_kind("file:picked/1.jpg") == 2
+    assert pic_kind("https://example.com/a.webp") == 0
+    assert pic_address("asset:cards/0.webp") == "asset:cards/0.webp"
+    assert pic_address("file:picked/1.jpg") == "file:picked/1.jpg"
+    assert pic_address("cards/0.webp") == "asset:cards/0.webp"
+}

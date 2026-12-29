@@ -39,3 +39,4 @@ pub fn draw(s: State, mut v: bone.View<Msg>) {
 pub struct Sound {}
 pub fn Sound.new() -> Sound { Sound {} }
 pub fn Sound.step(mut s: Sound, knobs: [f32; 64]) -> (f32, f32) { (0.0, 0.0) }
+pub fn pose(s: State, mut p: bone.Poses) {}

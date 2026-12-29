@@ -7,6 +7,8 @@ priv const FAKE_KEPT: u64 = 2
 priv const FAKE_CLASS: u64 = 3
 /// 1: no class is found.
 priv const FAKE_LOST: u64 = 4
+/// 1: the next Java call leaves an exception behind.
+priv const FAKE_FAIL: u64 = 5
 
 extern service FakeJava {
     @c_symbol("fake_find") fn find() -> std.ffi.CFn<fn(u64, u64) -> u64>;
@@ -19,6 +21,9 @@ extern service FakeJava {
     @c_symbol("fake_take") fn take() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>;
     @c_symbol("fake_write") fn write() -> std.ffi.CFn<fn(u64, u64, i32, i32, u64) -> ()>;
     @c_symbol("fake_read") fn read() -> std.ffi.CFn<fn(u64, u64, i32, i32, u64) -> ()>;
+    @c_symbol("fake_check") fn check() -> std.ffi.CFn<fn(u64, u64) -> u64>;
+    @c_symbol("fake_text") fn text() -> std.ffi.CFn<fn(u64, u64, i32) -> u64>;
+    @c_symbol("fake_clear") fn clear() -> std.ffi.CFn<fn(u64, u64) -> u64>;
 }
 
 priv fn fake_word(at: u64, i: u64) -> std.ffi.MutPtr<u64> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at + i * 8) }
@@ -40,6 +45,17 @@ pub fn fake_keep(env: u64, o: u64) -> u64 {
 
 @c_fn("fake_zero")
 pub fn fake_zero(env: u64, a: u64) -> u64 { 0 }
+
+@c_fn("fake_check")
+pub fn fake_check(env: u64, a: u64) -> u64 { provide { std.Unsafe } { fake_word(env, FAKE_FAIL).read() } }
+
+@c_fn("fake_text")
+pub fn fake_text(env: u64, s: u64, n: i32) -> u64 { 7 }
+
+@c_fn("fake_clear")
+pub fn fake_clear(env: u64, a: u64) -> u64 { provide { std.Unsafe } { fake_word(env, FAKE_FAIL).write(0) }
+    0
+}
 
 @c_fn("fake_member")
 pub fn fake_member(env: u64, class: u64, name: u64, sig: u64) -> u64 { 5 }
@@ -72,7 +88,9 @@ priv fn fake_droid() -> Droid needs { FakeJava, Vm, std.Unsafe } {
     fake_word(env, 0).write(table)
     // The numbers are the places in Android's table.
     for one in [
-        (6u64, FakeJava.find().raw()), (21u64, FakeJava.keep().raw()), (23u64, FakeJava.zero().raw()), (228u64, FakeJava.zero().raw())
+        (6u64, FakeJava.find().raw()), (21u64, FakeJava.keep().raw()), (23u64, FakeJava.zero().raw()), (228u64, FakeJava.check().raw())
+        (15u64, FakeJava.zero().raw()), (16u64, FakeJava.zero().raw()), (17u64, FakeJava.clear().raw())
+        (163u64, FakeJava.text().raw()), (131u64, FakeJava.call().raw())
         (33u64, FakeJava.member().raw()), (113u64, FakeJava.member().raw()), (94u64, FakeJava.member().raw())
         (30u64, FakeJava.call().raw()), (116u64, FakeJava.call().raw())
         (180u64, FakeJava.room().raw()), (27u64, FakeJava.room().raw()), (31u64, FakeJava.zero().raw())
@@ -81,7 +99,7 @@ priv fn fake_droid() -> Droid needs { FakeJava, Vm, std.Unsafe } {
     Droid { env, at: Vm.room(D_WORDS, 8) }
 }
 
-priv const FAKE_MAKE: Java = Java { at: 0, on: c"a/A", name: c"<init>", sig: c"()V" }
+priv const FAKE_MAKE: Java = Java { at: 2966, on: c"a/A", name: c"<init>", sig: c"()V" }
 priv const FAKE_STILL: Java = Java { at: 2967, on: c"b/B", name: c"of", sig: c"()V" }
 
 test "a listener carries an address and two numbers and needs no memory of ours" {
@@ -116,5 +134,22 @@ test "a class is looked up once, and one that is not found is looked for again" 
         assert fake_word(d.env, FAKE_FOUND).read() == 4
         // The last number still lies within the app's memory.
         assert D_HOMES + FAKE_STILL.at < D_WORDS
+    } }
+}
+
+
+test "a failed Java call is cleared, logged once and counted" {
+    provide { std.Unsafe } { provide { Vm, FakeJava } {
+        let d = fake_droid()
+        assert d.fails() == 0
+        assert d.still(FAKE_STILL, [0]) == 9
+        fake_word(d.env, FAKE_FAIL).write(1)
+        assert d.still(FAKE_STILL, [0]) == 0
+        assert d.fails() == 1
+        fake_word(d.env, FAKE_FAIL).write(1)
+        assert d.still(FAKE_STILL, [0]) == 0
+        assert d.fails() == 1
+        fake_word(d.env, FAKE_FAIL).write(0)
+        assert d.still(FAKE_STILL, [0]) == 9
     } }
 }

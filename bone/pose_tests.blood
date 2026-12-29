@@ -1,0 +1,318 @@
+namespace bone
+
+test "a turned and scaled view maps touches into itself" {
+    let m = Affine.turned(0.0, 0.0, 2.0, 90.0, 100.0, 50.0)
+    let (cx, cy) = m.map(50.0, 25.0)
+    assert (cx - 50.0).abs() < 0.001 && (cy - 25.0).abs() < 0.001
+    let (rx, ry) = m.map(100.0, 25.0)
+    assert (rx - 50.0).abs() < 0.001 && (ry - 125.0).abs() < 0.001
+    let inv = m.invert()
+    let (lx, ly) = inv.map(rx, ry)
+    assert (lx - 100.0).abs() < 0.001 && (ly - 25.0).abs() < 0.001
+    let (bx, by, bw, bh) = pose_box(0.0, 0.0, 100.0, 50.0, 2.0, 90.0)
+    assert bx.abs() < 0.001 && (by - -75.0).abs() < 0.001
+    assert (bw - 100.0).abs() < 0.001 && (bh - 200.0).abs() < 0.001
+    // A moved view follows its move.
+    let moved = Affine.turned(10.0, 20.0, 1.0, 0.0, 30.0, 40.0)
+    let (mx, my) = moved.map(0.0, 0.0)
+    assert (mx - 10.0).abs() < 0.001 && (my - 20.0).abs() < 0.001
+}
+
+test "a sheet stays or goes by the length and speed of the pull" {
+    assert !sheet_dismisses(0.0, 3000.0, 400.0)
+    assert !sheet_dismisses(10.0, 3000.0, 400.0)
+    assert !sheet_dismisses(90.0, 0.0, 400.0)
+    assert sheet_dismisses(150.0, 0.0, 400.0)
+    assert !sheet_dismisses(60.0, 800.0, 400.0)
+    assert sheet_dismisses(30.0, 1200.0, 400.0)
+    assert sheet_dismisses(200.0, -500.0, 400.0)
+}
+
+@derive(Eq)
+enum TurnMsg { On, Off, Hide, Tick }
+
+struct Turn { on: bool = false, angle: f32 = 0.0, hidden: bool = false }
+
+fn draw_turn(s: Turn, mut v: View<TurnMsg>) {
+    let i = v.begin("card", V_VIEW, Style { move_x: 3.0, move_y: 4.0, rotate_x: s.angle, rotate_y: s.angle, opacity: 0.8 })
+    v.set_bool(i, K_HIDDEN, s.hidden)
+    v.on_frame("spin", { dt => .Tick })
+    v.space("dot", Style { width: 10.0, height: 10.0 })
+    v.close()
+}
+
+fn on_turn(mut s: Turn, move msg: TurnMsg, mut _c: Cmds<TurnMsg>) {
+    match msg {
+        .On => { s.on = true; s.angle = 20.0 }
+        .Off => { s.on = false }
+        .Hide => { s.hidden = !s.hidden }
+        .Tick => { s.angle += 10.0 }
+    }
+}
+
+fn pose_turn(s: Turn, mut p: Poses) {
+    if s.on {
+        p.set("card", Pose { move_x: 3.0, move_y: 4.0, scale: 1.0, rotate_x: s.angle, rotate_y: s.angle, opacity: 0.8, hidden: s.hidden })
+    }
+}
+
+priv struct Seen { pose: u32 = 0, tree: u32 = 0, frame: u32 = 0 }
+
+priv fn count_changes(w: Vec<u32>) -> Seen {
+    let c = Cut {}
+    let seen = Seen {}
+    while c.change(w) is .Some(change) {
+        match move change {
+            .Make { .. } => { seen.tree += 1 }
+            .Dress { .. } => { seen.tree += 1 }
+            .Root { .. } => { seen.tree += 1 }
+            .Drop { .. } => { seen.tree += 1 }
+            .Pose { .. } => { seen.pose += 1 }
+            .Frame => { seen.frame += 1 }
+            .Pass => { if c.anim_ms > 0.0 { seen.tree += 1 } }
+            _ => {}
+        }
+    }
+    seen
+}
+
+priv fn redraw<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>) {
+    let w = Wire {}
+    w.word(EV_REDRAW)
+    t.feed(w)
+}
+
+test "a frame poses a view without drawing the tree, and the next draw agrees" {
+    let t = Test.open_in<Turn, TurnMsg>(Turn {}, Env { platform: .Android }, draw_turn, on_turn)
+    t.pose = .Some(pose_turn)
+    t.app.dispatch(.On, on_turn)
+    redraw(mut t)
+    assert t.screen.frames == 1
+    assert t.app.view.moving || t.app.pose_active
+    // On the frame the view's message changes the angle; only a pose goes to the phone.
+    t.frame(16.0)
+    let out = count_changes(t.app.out.words)
+    assert out.pose == 1 && out.tree == 0
+    let at = t.app.view.tree.find(Id.of("card"))
+    assert at != NONE && t.app.view.tree.nodes[at.to_u64()].style.rotate_y == 30.0
+    // A hidden pose hides the view the same way the draw does, and the next ordinary draw sees no change.
+    t.app.dispatch(.Hide, on_turn)
+    redraw(mut t)
+    assert t.prop("card", "hidden") == "true"
+    t.frame(16.0)
+    let again = count_changes(t.app.out.words)
+    assert again.pose == 1 && again.tree == 0
+    assert t.prop("card", "hidden") == "true"
+    // The same state drawn again sends nothing: the tree already holds the last pose.
+    redraw(mut t)
+    let quiet = count_changes(t.app.out.words)
+    assert quiet.pose == 0 && quiet.tree == 0
+}
+
+struct Spin { to: f32 = 40.0 }
+enum SpinMsg { Idle }
+
+fn draw_spin(s: Spin, mut v: View<SpinMsg>) {
+    let turn = v.spring_from("turn", 0.0, s.to, SMOOTH)
+    v.space("card", Style { rotate_y: turn, opacity: 0.9 })
+}
+
+fn on_spin(mut _s: Spin, move _m: SpinMsg, mut _c: Cmds<SpinMsg>) { }
+
+fn pose_spin(s: Spin, mut p: Poses) {
+    let turn = p.spring("turn")
+    if turn != s.to { p.set("card", Pose { rotate_y: turn, opacity: 0.9 }) }
+}
+
+test "a spring that only turns a view does not draw the tree on each step" {
+    let t = Test.open_in<Spin, SpinMsg>(Spin {}, Env { platform: .Android }, draw_spin, on_spin)
+    t.pose = .Some(pose_spin)
+    let poses: u32 = 0
+    let draws: u32 = 0
+    for _ in 0..120 {
+        t.frame(16.0)
+        let seen = count_changes(t.app.out.words)
+        poses += seen.pose
+        if seen.tree > 0 { draws += 1 }
+        if !t.app.pose_active && !t.app.view.springs_awake() { break }
+    }
+    assert poses > 5
+    // The spring ends with one drawing that puts the last value exactly in the tree; steps in between draw nothing.
+    assert draws <= 1
+    let at = t.app.view.tree.find(Id.of("card"))
+    assert at != NONE && (t.app.view.tree.nodes[at.to_u64()].style.rotate_y - 40.0).abs() < 0.05
+    // An ordinary draw agrees with the last pose.
+    redraw(mut t)
+    let quiet = count_changes(t.app.out.words)
+    assert quiet.pose == 0 && quiet.tree == 0
+}
+
+struct Ticker { count: f32 = 0.0, hide: bool = false, front: bool = true }
+enum TickMsg { Tick(f32), Hide, Front(bool) }
+
+fn draw_ticker(s: Ticker, mut v: View<TickMsg>) {
+    let hidden = s.hide
+    v.col("box", Style { hidden }) { v =>
+        v.on_frame("tick", { dt => .Tick(dt) })
+        v.text("n", "${s.count.to_u32()}", Style {})
+    }
+}
+
+fn on_ticker(mut s: Ticker, move msg: TickMsg, mut _c: Cmds<TickMsg>) {
+    match msg {
+        .Tick(dt) => { s.count += dt }
+        .Hide => { s.hide = true }
+        .Front(f) => { s.front = f }
+    }
+}
+
+test "frames run only while their view is on screen and the app is in front" {
+    let t = Test.open_in<Ticker, TickMsg>(Ticker {}, Env { platform: .Android }, draw_ticker, on_ticker)
+    assert t.app.framing
+    t.frame(16.0)
+    assert t.text("box/n") == "16"
+    assert t.app.framing
+    t.app.dispatch(.Hide, on_ticker)
+    redraw(mut t)
+    assert !t.app.framing
+    t.frame(16.0)
+    assert t.text("box/n") == "16"
+    // In front again, but the view is still hidden: no frames.
+    t.app.dispatch(.Front(true), on_ticker)
+    t.app.state.hide = false
+    t.app.state.count = 0.0
+    redraw(mut t)
+    assert t.app.framing
+    let w = Wire {}
+    w.word(EV_FOREGROUND)
+    w.word(0)
+    t.feed(w)
+    assert !t.app.frame_active()
+    let y = Wire {}
+    y.word(EV_REDRAW)
+    t.feed(y)
+    assert !t.app.framing
+    t.frame(16.0)
+    assert t.text("box/n") == "0"
+    let z = Wire {}
+    z.word(EV_FOREGROUND)
+    z.word(1)
+    t.feed(z)
+    t.frame(16.0)
+    assert t.text("box/n") == "16"
+}
+
+struct Calm { force: bool = false }
+enum CalmMsg { Idle }
+
+fn draw_calm(s: Calm, mut v: View<CalmMsg>) {
+    v.calm(s.force)
+    let x = v.spring_from("slide", 0.0, 100.0, SMOOTH)
+    v.space("dot", Style { move_x: x })
+}
+
+fn on_calm(mut _s: Calm, move _m: CalmMsg, mut _c: Cmds<CalmMsg>) { }
+
+test "the app can ask for calm, and the phone's choice counts too" {
+    let phone = Test.open_in<Calm, CalmMsg>(Calm {}, Env { reduce_motion: true }, draw_calm, on_calm)
+    assert !phone.app.view.moving && !phone.app.view.springs_awake()
+    let app = Test.open_in<Calm, CalmMsg>(Calm { force: true }, Env { reduce_motion: false }, draw_calm, on_calm)
+    assert !app.app.view.moving && !app.app.view.springs_awake()
+    let moving = Test.open_in<Calm, CalmMsg>(Calm {}, Env { reduce_motion: false }, draw_calm, on_calm)
+    assert moving.app.view.moving && moving.app.view.springs_awake()
+    // An app that asks for less does not turn the phone's calm off.
+    let off = Test.open_in<Calm, CalmMsg>(Calm { force: false }, Env { reduce_motion: true }, draw_calm, on_calm)
+    assert !off.app.view.moving
+}
+
+@derive(Eq)
+enum PageMsg { Close }
+
+struct Pages { look: Arrival = .Fade, sheet: bool = false, fit: bool = false, open: bool = true }
+
+fn draw_pages(s: Pages, mut v: View<PageMsg>) {
+    v.stack("nav") { mut v =>
+        v.screen("home", Screen { title: "Home" }) { mut v => v.text("label", "Home", Style {}) }
+        let sp = if s.sheet { Presentation.Sheet } else { Presentation.Modal }
+        if s.open {
+            v.screen("top", Screen { title: "Top", presentation: sp, arrival: s.look, sheet_fit: s.fit, sheet_fraction: 0.5 }) { mut v =>
+                v.on_back(.Close)
+                v.text("label", "Top", Style { color: WHITE })
+            }
+        }
+    }
+}
+
+fn on_pages(mut s: Pages, move msg: PageMsg, mut _c: Cmds<PageMsg>) {
+    match msg { .Close => { s.open = false } }
+}
+
+test "a page arrives as its arrival says and can be interrupted" {
+    let fade = Test.open_in<Pages, PageMsg>(Pages { look: .Fade }, Env { width: 400.0, height: 800.0 }, draw_pages, on_pages)
+    assert fade.prop("nav/top", "opacity") == "0.0"
+    for _ in 0..80 { fade.frame(16.0) }
+    assert fade.prop("nav/top", "opacity") == ""
+    let none = Test.open_in<Pages, PageMsg>(Pages { look: .None }, Env { width: 400.0, height: 800.0 }, draw_pages, on_pages)
+    assert none.prop("nav/top", "opacity") == ""
+    let slide = Test.open_in<Pages, PageMsg>(Pages { look: .Slide }, Env { width: 400.0, height: 800.0 }, draw_pages, on_pages)
+    let at = slide.app.view.tree.find(Id.of("nav/top"))
+    assert at != NONE && slide.app.view.tree.nodes[at.to_u64()].style.move_x == 400.0
+    for _ in 0..80 { slide.frame(16.0) }
+    assert slide.app.view.tree.nodes[at.to_u64()].style.move_x == 0.0
+    let rise = Test.open_in<Pages, PageMsg>(Pages { look: .Rise }, Env { width: 400.0, height: 800.0 }, draw_pages, on_pages)
+    let at2 = rise.app.view.tree.find(Id.of("nav/top"))
+    assert at2 != NONE && rise.app.view.tree.nodes[at2.to_u64()].style.move_y == 800.0
+    // A back in the middle of the arrival takes the page away without a jump.
+    for _ in 0..3 { slide.frame(16.0) }
+    let fresh = Test.open_in<Pages, PageMsg>(Pages { look: .Fade }, Env { width: 400.0, height: 800.0 }, draw_pages, on_pages)
+    fresh.frame(16.0)
+    fresh.tap("nav/top/back")
+    assert !fresh.has("nav/top")
+}
+
+test "a sheet fits what is in it, or a fraction, above the keyboard and the bottom bar" {
+    let half = Test.open_in<Pages, PageMsg>(Pages { look: .Rise, sheet: true }, Env { width: 400.0, height: 800.0, bottom: 34.0, keyboard: 100.0 }, draw_pages, on_pages)
+    assert half.prop("nav/top/~page", "height") == "350.0"
+    assert half.prop("nav/top/~page", "bottom") == "100.0"
+    let fit = Test.open_in<Pages, PageMsg>(Pages { look: .Rise, sheet: true, fit: true }, Env { width: 400.0, height: 800.0, bottom: 34.0 }, draw_pages, on_pages)
+    assert fit.prop("nav/top/~page", "height") == ""
+    assert fit.has("nav/top/~grabber")
+}
+
+test "a page that has arrived hides what it covers, and a sheet does not" {
+    let t = Test.open_in<Pages, PageMsg>(Pages { look: .Slide }, Env { platform: .Android, width: 400.0, height: 800.0 }, draw_pages, on_pages)
+    assert t.prop("nav/home", "hidden") != "true"
+    for _ in 0..80 { t.frame(16.0) }
+    assert t.prop("nav/home", "hidden") == "true"
+    // The back gesture uncovers it, and covers it again when it is given up.
+    let w = Wire {}
+    w.word(EV_BACK_IN)
+    w.num(0.3)
+    t.step(w)
+    assert t.prop("nav/home", "hidden") != "true"
+    let x = Wire {}
+    x.word(EV_BACK_CANCEL)
+    t.step(x)
+    assert t.prop("nav/home", "hidden") == "true"
+    t.back()
+    assert t.prop("nav/home", "hidden") != "true"
+    let sheet = Test.open_in<Pages, PageMsg>(Pages { look: .Rise, sheet: true }, Env { platform: .Android, width: 400.0, height: 800.0 }, draw_pages, on_pages)
+    for _ in 0..80 { sheet.frame(16.0) }
+    assert sheet.prop("nav/home", "hidden") != "true"
+}
+
+@derive(Copy)
+priv struct Thrown { fast: f32 = 0.0 }
+
+test "a busy app that hears a throw in one go still knows its speed" {
+    let t = Test.open_in<Thrown, Drag>(Thrown {}, Env { platform: .Android, width: 400.0, height: 800.0 }, { _, mut v =>
+        let _ = v.begin("stage", V_VIEW, Style { width: 400.0, height: 800.0 })
+        v.on_drag_with(DragOptions { firm: true }, { d => d })
+        v.close()
+    }, { mut s, move d, mut _c => if d.stage is .End { s.fast = d.speed_x } })
+    // Everything is heard at the same moment: 60, 40, 20 and 0 milliseconds after it happened, 20 points further each time.
+    t.finger("stage", .Begin, 100.0, 300.0, 80.0)
+    for i in 0..4u64 { t.finger("stage", .Move, 120.0 + 20.0 * i.to_f32(), 300.0, 60.0 - 20.0 * i.to_f32()) }
+    t.finger("stage", .End, 180.0, 300.0)
+    assert (t.app.state.fast - 1000.0).abs() < 60.0
+}

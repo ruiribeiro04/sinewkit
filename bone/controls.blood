@@ -17,13 +17,22 @@ pub struct Field {
     pub capitalize: Capitalize = .Sentences
     pub autocorrect: bool = true
     pub secure: bool = false
+    /// Ask the keyboard not to learn from this field. Suggestions and correction stay on.
+    pub no_learning: bool = false
     pub multiline: bool = false
     pub autofocus: bool = false
     pub editable: bool = true
     pub keep_focus: bool = false
     pub max_length: u32 = 0
+    /// Most lines a multi-line field grows to before it scrolls. 0 is no limit.
+    pub max_lines: u32 = 0
+    /// What the phone may fill in for the person, or nothing.
+    pub autofill: Autofill = .Off
     pub tint: Color = Color { argb: 0 }
 }
+
+@derive(Copy, Eq)
+pub enum Autofill { Off, Email, Password }
 
 pub fn View.field<Msg>(mut v: View<Msg>, key: str, value: str, f: Field, s: Style, send: |move str| -> Msg) {
     let id = v.id(key)
@@ -60,10 +69,17 @@ pub fn View.field<Msg>(mut v: View<Msg>, key: str, value: str, f: Field, s: Styl
     })
     v.set_bool(i, K_AUTO_CORRECT, f.autocorrect)
     v.set_bool(i, K_SECURE_TEXT_ENTRY, f.secure)
+    if f.no_learning { v.set_bool(i, K_NO_PERSONALIZED_LEARNING, true) }
     v.set_bool(i, K_MULTILINE, f.multiline)
     v.set_bool(i, K_EDITABLE, f.editable)
     if f.autofocus { v.set_bool(i, K_AUTO_FOCUS, true) }
     if f.max_length > 0 { v.set_num(i, K_MAX_LENGTH, f.max_length.to_f32()) }
+    if f.max_lines > 0 { v.set_num(i, K_NUMBER_OF_LINES, f.max_lines.to_f32()) }
+    v.set_name(i, K_AUTO_COMPLETE, match f.autofill {
+        .Off => S_NONE
+        .Email => S_EMAIL_ADDRESS
+        .Password => S_PASSWORD
+    })
     if f.tint.argb != 0 {
         v.set_color(i, K_SELECTION_COLOR, f.tint)
         if android {
@@ -172,8 +188,8 @@ pub fn View.spinner<Msg>(mut v: View<Msg>, key: str, color: Color) {
 @derive(Copy, Eq)
 pub enum Fit { Cover, Contain, Stretch, Center }
 
-/// A picture of the app, such as `asset:home.png`, or one from an address. That one loads as soon as the view has a size, is decoded for this size, and
-/// stays in memory and on the disk for a while, as the server's `Cache-Control` allows.
+/// A picture of the app, such as `asset:home.png`, or one from an address. It loads on a worker thread as soon as the view has a size, is
+/// decoded for this size and kept in memory; pictures from the internet also stay on the disk for a while, as `Cache-Control` allows.
 pub fn View.image<Msg>(mut v: View<Msg>, key: str, url: str, fit: Fit, s: Style) {
     let overflow: Overflow = .Hidden
     let i = v.leaf(key, V_IMAGE, Style { overflow, ..s })
@@ -298,7 +314,7 @@ pub fn View.open_scroll<Msg>(mut v: View<Msg>, key: str, s: Style, o: ScrollOpti
     i
 }
 
-priv fn View.over_zero<Msg>(mut v: View<Msg>, i: u32) -> bool {
+pub fn View.over_zero<Msg>(mut v: View<Msg>, i: u32) -> bool {
     let id = v.tree.nodes[i.to_u64()].id
     for at in 0..v.scrolls.len() {
         if v.scrolls[at].id == id {
@@ -354,11 +370,25 @@ pub fn View.scroll<Msg>(mut v: View<Msg>, key: str, s: Style, body: |mut View<Ms
 
 pub fn View.scroll_with<Msg>(mut v: View<Msg>, key: str, s: Style, o: ScrollOptions, body: |mut View<Msg>| -> ()) {
     let inside = v.above_home(s)
-    let _ = v.open_scroll(key, s, o, false)
+    let i = v.open_scroll(key, s, o, false)
+    // Where it stands matters to a sheet around it, which may only be pulled from the top, and to `View.scrolled`.
+    let _ = v.over_zero(i)
     defer v.close()
     let _ = v.open_content(inside, false)
     defer v.close()
     if !v.skips() { body(mut v) }
+}
+
+/// Whether the scroll view `key`, drawn just before in the same place, is scrolled further than `past` points. The page is drawn again when
+/// that changes, and only then.
+pub fn View.scrolled<Msg>(mut v: View<Msg>, key: str, past: f32) -> bool {
+    let id = v.id(key)
+    for i in 0..v.scrolls.len() {
+        if v.scrolls[i].id != id { continue }
+        if v.probe.kind == P_NONE { v.scrolls[i].mark = past }
+        return v.scrolls[i].y > past
+    }
+    false
 }
 
 pub fn View.strip<Msg>(mut v: View<Msg>, key: str, s: Style, o: ScrollOptions, body: |mut View<Msg>| -> ()) {
@@ -436,13 +466,17 @@ priv fn View.ready_feed<Msg>(mut v: View<Msg>, id: Id, count: u64, guess: f32, g
     at
 }
 
-pub fn View.window<Msg>(mut v: View<Msg>, id: Id, count: u64, row: f32) -> (u64, u64) {
+pub fn View.window<Msg>(mut v: View<Msg>, id: Id, count: u64, row: f32) -> (u64, u64) { v.window_lead(id, count, row, 0.0) }
+
+/// The same, with the space above the first row, as a grid or a list with a header has.
+pub fn View.window_lead<Msg>(mut v: View<Msg>, id: Id, count: u64, row: f32, lead: f32) -> (u64, u64) {
     let probing = v.probe.kind != P_NONE
     for i in 0..v.scrolls.len() {
         if v.scrolls[i].id == id {
             if probing { return (v.scrolls[i].first, v.scrolls[i].last) }
             v.scrolls[i].count = count
             v.scrolls[i].row = row
+            v.scrolls[i].lead = lead
             v.scrolls[i].turn = v.turn
             let (first, last) = v.scrolls[i].window()
             v.scrolls[i].first = first
@@ -450,7 +484,7 @@ pub fn View.window<Msg>(mut v: View<Msg>, id: Id, count: u64, row: f32) -> (u64,
             return (first, last)
         }
     }
-    let s = Scroll { id, height: v.env.height, width: v.env.width, row, count, turn: v.turn }
+    let s = Scroll { id, height: v.env.height, width: v.env.width, row, count, turn: v.turn, lead }
     let (first, last) = s.window()
     s.first = first
     s.last = last
@@ -458,7 +492,21 @@ pub fn View.window<Msg>(mut v: View<Msg>, id: Id, count: u64, row: f32) -> (u64,
     (first, last)
 }
 
+/// Keeps where the lists that are off the screen stood, so coming back finds the place again. Sixteen are remembered.
 pub fn View.drop_scrolls<Msg>(mut v: View<Msg>) {
     let turn = v.turn
-    v.scrolls.retain { s => s.turn == turn }
+    let kept: Vec<Scroll> = []
+    let old: Vec<Scroll> = []
+    for s in move std.mem.take(mut v.scrolls) {
+        // A place that was only asked about is forgotten with its view, which starts at the beginning when it comes back.
+        if s.turn == turn { kept.push(move s) } else if s.mark < 0.0 { old.push(move s) }
+    }
+    old.sort_by { a, b => b.turn.cmp(a.turn) }
+    let n: u64 = 0
+    for s in move old {
+        if n >= 16 { break }
+        kept.push(move s)
+        n += 1
+    }
+    v.scrolls = move kept
 }

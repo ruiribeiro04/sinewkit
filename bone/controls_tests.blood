@@ -374,3 +374,15 @@ test "the wheel tells the minute of the day" {
     t.slide("at", 0.0)
     assert t.app.state == 0
 }
+
+priv fn draw_learning(_: Form, mut v: View<FormMsg>) {
+    v.field("private", "", Field { no_learning: true }, Style {}) { move t => .Typed(move t) }
+    v.field("normal", "", Field {}, Style {}) { move t => .Typed(move t) }
+}
+
+test "a field can ask the keyboard not to learn from it" {
+    let t = Test.open_in<Form, FormMsg>(Form {}, Env { platform: .Android }, draw_learning, on_form)
+    assert t.prop("private", "noPersonalizedLearning") == "true"
+    assert t.prop("private", "secureTextEntry") == "false"
+    assert t.prop("normal", "noPersonalizedLearning") == ""
+}

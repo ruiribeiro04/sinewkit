@@ -334,6 +334,8 @@ priv fn Host.apply<S: std.Storable, Msg: std.Clone + std.Storable>(mut h: Host<S
             .Back { on } => h.hear_back(on)
             .Measure { slot } => h.measure(slot)
             .Cancel { token } => h.net_cancel(token)
+            // The iPhone has no fast pose path yet; the next draw puts the pose in place.
+            .Pose { slot: _, pose: _ } => {}
             .Pass => {}
         }
     }

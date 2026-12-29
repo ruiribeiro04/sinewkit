@@ -1,0 +1,18 @@
+namespace sinewkit
+
+/// Map normalized touch coordinates to a bounded tilt in degrees.
+/// The caller supplies the resting pose so opacity and translation survive.
+pub fn tilt(base: bone.Pose, x: f32, y: f32, degrees: f32, reduced: bool) -> bone.Pose {
+    if reduced { return base }
+    bone.Pose { rotate_x: base.rotate_x - unit(y) * degrees, rotate_y: base.rotate_y + unit(x) * degrees, ..base }
+}
+
+fn unit(v: f32) -> f32 { if v < -1.0 { -1.0 } else if v > 1.0 { 1.0 } else { v } }
+
+test "tilt clamps overshoot and preserves the resting pose" {
+    let base = bone.Pose { move_x: 3.0, opacity: 0.8 }
+    let p = tilt(base, 2.0, -0.5, 20.0, false)
+    assert p.rotate_y == 20.0 && p.rotate_x == 10.0
+    assert p.move_x == 3.0 && p.opacity == 0.8
+    assert tilt(base, 1.0, 1.0, 20.0, true) == base
+}

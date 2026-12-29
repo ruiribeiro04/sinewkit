@@ -1,0 +1,63 @@
+namespace bone
+
+priv fn paint_near(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 }
+
+test "a linear gradient runs at its exact angle" {
+    let p = paint2(.Linear, 90.0, CLEAR, WHITE)
+    let (x0, y0, x1, y1) = linear_ends(p, 200.0, 100.0)
+    assert paint_near(x0, 0.0) && paint_near(y0, 50.0) && paint_near(x1, 200.0) && paint_near(y1, 50.0)
+    let down = paint2(.Linear, 180.0, CLEAR, WHITE)
+    let (ax, ay, bx, by) = linear_ends(down, 200.0, 100.0)
+    assert paint_near(ax, 100.0) && paint_near(ay, 0.0) && paint_near(bx, 100.0) && paint_near(by, 100.0)
+    let up = paint2(.Linear, 0.0, CLEAR, WHITE)
+    let (cx, cy, dx, dy) = linear_ends(up, 200.0, 100.0)
+    assert paint_near(cx, 100.0) && paint_near(cy, 100.0) && paint_near(dx, 100.0) && paint_near(dy, 0.0)
+    let diagonal = paint2(.Linear, 135.0, CLEAR, WHITE)
+    let (ex, ey, fx, fy) = linear_ends(diagonal, 100.0, 100.0)
+    assert paint_near(ex, 0.0) && paint_near(ey, 0.0) && paint_near(fx, 100.0) && paint_near(fy, 100.0)
+}
+
+test "a radial gradient takes its middle and radius from the longer side" {
+    let p = Paint { kind: .Radial, cx: 0.25, cy: 0.75, radius: 0.3 }
+    let (cx, cy, r) = radial_of(p, 200.0, 100.0)
+    assert paint_near(cx, 50.0) && paint_near(cy, 75.0) && paint_near(r, 60.0)
+    let tall = Paint { kind: .Sweep, cx: 0.5, cy: 0.5, radius: 0.5 }
+    let (sx, sy, sr) = radial_of(tall, 100.0, 300.0)
+    assert paint_near(sx, 50.0) && paint_near(sy, 150.0) && paint_near(sr, 150.0)
+}
+
+test "stops are clamped, sorted, and at most five" {
+    let p = Paint { kind: .Linear, count: 4 }
+    p.stops[0] = Stop { color: WHITE, at: 1.2 }
+    p.stops[1] = Stop { color: BLACK, at: -0.2 }
+    p.stops[2] = Stop { color: rgb(0x112233), at: 0.5 }
+    p.stops[3] = Stop { color: rgb(0x445566), at: 0.5 }
+    let (n, cs, ps) = paint_stops(p)
+    assert n == 4
+    assert ps[0] == 0.0 && cs[0] == BLACK
+    assert paint_near(ps[1], 0.5) && cs[1] == rgb(0x112233)
+    assert ps[2] > ps[1] && ps[2] < 0.51 && cs[2] == rgb(0x445566)
+    assert ps[3] == 1.0 && cs[3] == WHITE
+    let many = Paint { kind: .Radial, count: 9 }
+    assert paint_stops(many).0 == 5
+    let one = Paint { kind: .Sweep, count: 1 }
+    assert paint_stops(one).0 == 1
+}
+
+test "a paint wins over gradient_to and a plain colour has no paint" {
+    let base = Style { background: rgb(0x111111), gradient_to: rgb(0x222222), gradient_angle: 135.0 }
+    let g = base.box_paint()
+    assert g.kind is .Linear && g.angle == 135.0 && g.count == 2
+    assert g.stops[0].color == rgb(0x111111) && g.stops[1].color == rgb(0x222222)
+    let p = Style { paint: paint3(.Radial, 0.0, WHITE, BLACK, 0.4, CLEAR), ..base }
+    let r = p.box_paint()
+    assert r.kind is .Radial && r.count == 3 && r.stops[1].at == 0.4
+    assert (Style {}).box_paint().kind is .None
+}
+
+test "light values are clamped to what a picture can use" {
+    let off = light_map(Light {})
+    assert off.x == 0.5 && off.y == 0.5 && off.gloss_at == 0.5 && !off.on()
+    let m = light_map(Light { x: -1.0, y: 2.0, shine: 0.7, shade: -0.2, gloss: 1.5, gloss_at: 2.0 })
+    assert m.x == 0.0 && m.y == 1.0 && m.shine == 0.7 && m.shade == 0.0 && m.gloss == 1.0 && m.gloss_at == 1.0 && m.on()
+}

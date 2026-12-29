@@ -47,7 +47,7 @@ priv fn Ops.str(mut o: Ops, w: Vec<u32>) -> str {
     out.into_str_lossy()
 }
 
-priv fn Mirror.value(m: Mirror, mut o: Ops, w: Vec<u32>, kind: u32) -> str {
+priv fn Mirror.value(m: Mirror, mut o: Ops, w: Vec<u32>, key: u32, kind: u32) -> str {
     if kind == T_NUM { return "${std.f32.from_bits(o.next(w)) + 0.0}" }
     if kind == T_PCT { return "${std.f32.from_bits(o.next(w))}%" }
     if kind == T_TRUE { return "true" }
@@ -58,7 +58,7 @@ priv fn Mirror.value(m: Mirror, mut o: Ops, w: Vec<u32>, kind: u32) -> str {
     if kind == T_COLOR || kind == T_COLORS || kind == T_BRUSH { return "#${o.next(w)}" }
     if kind == T_BRUSH_NONE { return "none" }
     if kind == T_BRUSH_CURRENT { return "currentColor" }
-    let count = if kind == T_TRANSFORM { 4 } else if kind == T_NAME_LIST { o.next(w) } else { 3 }
+    let count = if kind == T_TRANSFORM { 7 } else if kind == T_NAME_LIST { o.next(w) } else if kind == T_GRADIENT { if key == K_LIGHT { 6 } else { 16 } } else { 3 }
     let out = ""
     for _ in 0..count {
         let bits = o.next(w)
@@ -70,13 +70,18 @@ priv fn Mirror.value(m: Mirror, mut o: Ops, w: Vec<u32>, kind: u32) -> str {
 
 priv fn drop_prop(mut props: Vec<(str, str)>, key: str) { props.retain { p => p.0 != key } }
 
+priv fn pose_bits(v: f32) -> str {
+    let bits = v.to_bits()
+    if bits == 0x8000_0000 { "0" } else { "$bits" }
+}
+
 priv fn Mirror.set(mut m: Mirror, mut o: Ops, w: Vec<u32>, shot: u64) {
     let count = o.next(w)
     for _ in 0..count {
         let head = o.next(w)
         let key = m.names[(head & 0xFFFF).to_u64()].clone()
         let kind = head >> 16
-        let value = if kind == T_NULL { "" } else { m.value(mut o, w, kind) }
+        let value = if kind == T_NULL { "" } else { m.value(mut o, w, head & 0xFFFF, kind) }
         drop_prop(mut m.shots[shot].props, key)
         if kind != T_NULL { m.shots[shot].props.push((move key, move value)) }
     }
@@ -144,6 +149,40 @@ pub fn Mirror.run(mut m: Mirror, w: Vec<u32>) {
         } else if op == OP_CLEAR_TIMER {
             let token = o.next(w)
             m.alarms.retain { a => a.token != token }
+        } else if op == OP_POSE {
+            let slot = o.next(w)
+            let shot = m.table[slot.to_u64()]
+            let move_x = std.f32.from_bits(o.next(w))
+            let move_y = std.f32.from_bits(o.next(w))
+            let scale = std.f32.from_bits(o.next(w))
+            let rotate = std.f32.from_bits(o.next(w))
+            let rotate_x = std.f32.from_bits(o.next(w))
+            let rotate_y = std.f32.from_bits(o.next(w))
+            let opacity = std.f32.from_bits(o.next(w))
+            let hidden = o.next(w) != 0
+            let camera = std.f32.from_bits(o.next(w))
+            let light: [f32; 6] = [0.0; 6]
+            let bits = ""
+            for i in 0..6u64 {
+                let one = o.next(w)
+                light[i] = std.f32.from_bits(one)
+                bits.push("$one ")
+            }
+            let li_key = m.names[K_LIGHT].clone()
+            drop_prop(mut m.shots[shot].props, li_key)
+            if light[2] != 0.0 || light[3] != 0.0 || light[4] != 0.0 { m.shots[shot].props.push((li_key, bits)) }
+            let op_key = m.names[K_OPACITY].clone()
+            drop_prop(mut m.shots[shot].props, op_key)
+            m.shots[shot].props.push((op_key, "${opacity + 0.0}"))
+            let tr_key = m.names[K_TRANSFORM].clone()
+            drop_prop(mut m.shots[shot].props, tr_key)
+            if move_x != 0.0 || move_y != 0.0 || scale != 1.0 || rotate != 0.0 || rotate_x != 0.0 || rotate_y != 0.0 || camera != 1200.0 {
+                let bits = "${pose_bits(move_x)} ${pose_bits(move_y)} ${pose_bits(scale)} ${pose_bits(rotate)} ${pose_bits(rotate_x)} ${pose_bits(rotate_y)} ${pose_bits(camera)} "
+                m.shots[shot].props.push((tr_key, bits))
+            }
+            let hi_key = m.names[K_HIDDEN].clone()
+            drop_prop(mut m.shots[shot].props, hi_key)
+            m.shots[shot].props.push((hi_key, if hidden { "true" } else { "false" }))
         } else if op == OP_FRAME {
             m.frames += 1
         } else if op == OP_ANIMATE {
@@ -172,6 +211,8 @@ pub struct Test<S, Msg> {
     pub app: Runtime<S, Msg>
     draw: fn(S, mut View<Msg>) -> ()
     on: fn(mut S, move Msg, mut Cmds<Msg>) -> ()
+    /// The app's fast pose function, when it has one.
+    pub pose: Option<fn(S, mut Poses) -> ()> = .None
     screen: Mirror
     typed: u32 = 0
     fingers: Vec<u32> = []
@@ -215,6 +256,7 @@ pub fn Env.write(e: Env, mut w: Wire) {
     w.word(if e.full_day { 1 } else { 0 })
     w.word(if e.rtl { 1 } else { 0 })
     if HAS_OTA { w.word(e.update) }
+    w.word(online_code(e.online))
 }
 
 pub fn Test.feed<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, input: Wire) {
@@ -285,9 +327,12 @@ priv fn Mirror.unlike(m: Mirror, a: u64, other: Mirror, b: u64) -> str {
         // What is typed belongs to the phone.
         if p.0 == "text" && p.1 != "" && view.contains("TextInput") { continue }
         let shown = m.shots[a].prop(p.0)
+        // A pose writes that nothing is seen through, a style leaves it out.
+        if p.0 == "opacity" && p.1 == "1.0" && shown == "" { continue }
         if shown != p.1 { return "$view: ${p.0} is '$shown' and should be '${p.1}'" }
     }
     for p in m.shots[a].props {
+        if p.0 == "opacity" && p.1 == "1.0" && other.shots[b].prop(p.0) == "" { continue }
         if other.shots[b].prop(p.0) != p.1 && !(p.0 == "text" && view.contains("TextInput")) { return "$view: ${p.0} is '${p.1}' and should be '${other.shots[b].prop(p.0)}'" }
     }
     let (n, all) = (m.shots[a].kids.len(), other.shots[b].kids.len())
@@ -309,7 +354,7 @@ pub fn Test.step<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, 
     let header: Vec<u32> = [(t.now & 0xFFFF_FFFF).to_u32(), (t.now >> 32).to_u32(), 0]
     for word in header { push_word(mut bytes, word) }
     for word in input.words { push_word(mut bytes, word) }
-    t.app.step(bytes.view_of(), t.draw, t.on)
+    t.app.step_with(bytes.view_of(), t.draw, t.on, t.pose)
     t.screen.run(t.app.out.words)
 }
 
@@ -325,6 +370,24 @@ pub fn Test.same_key<S: std.Storable, Msg: std.Clone + std.Storable>(t: Test<S, 
                 return "${t.app.view.tasks[j].about()} and ${t.app.view.tasks[i].about()} have the same key"
             }
         }
+    }
+    ""
+}
+
+/// The first control that a screen reader could not name: something to press, type in, switch or slide without a label or words inside.
+/// Empty when there is none.
+pub fn Test.nameless<S: std.Storable, Msg: std.Clone + std.Storable>(t: Test<S, Msg>) -> str {
+    for i in 0..t.app.view.tree.nodes.len() {
+        let n = t.app.view.tree.nodes[i]
+        if n.flags & (F_PRESS | F_FIELD | F_SWITCH | F_SLIDER) == 0 { continue }
+        if t.about(i).contains("'") || t.app.view.tree.attr_true(i.to_u32(), K_A11Y_DECORATIVE) { continue }
+        let near = ""
+        let at = n.parent
+        while at != NONE && !near.contains("'") {
+            near = t.about(at.to_u64())
+            at = t.app.view.tree.nodes[at.to_u64()].parent
+        }
+        return "${t.about(i)} (flags ${n.flags}) in $near"
     }
     ""
 }
@@ -380,6 +443,22 @@ pub fn Test.tap<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, M
     t.press(path)
     t.release(path)
 }
+
+/// One finger at a place of the page: `Begin` puts it down on the view, `Move` moves it, `End` lifts it.
+pub fn Test.finger<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, path: str, stage: Stage, x: f32, y: f32, late: f32 = 0.0) {
+    let slot = t.slot(path)
+    assert slot != NONE
+    let (name, down): (u32, f32) = match stage {
+        .Begin => (E_TOUCH_START, 1.0)
+        .Move => (E_TOUCH_MOVE, 1.0)
+        .End => (E_TOUCH_END, 0.0)
+        .Cancel => (E_TOUCH_CANCEL, 0.0)
+    }
+    t.numbers(slot, name, [down, 0.0, x, y, late])
+}
+
+/// How often the whole page was drawn so far. A pose is not a drawing.
+pub fn Test.drawings<S: std.Storable, Msg: std.Clone + std.Storable>(t: Test<S, Msg>) -> u32 { t.app.view.turn }
 
 pub fn Test.type_text<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, path: str, text: str) {
     let slot = t.slot(path)
@@ -507,6 +586,20 @@ pub fn Test.measure<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<
 /// A long press by a screen reader.
 pub fn Test.hold<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, path: str) { t.event(path, E_ACCESSIBILITY_ACTION) }
 
+/// Action `index` of a view, chosen by a screen reader.
+pub fn Test.action<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, path: str, index: u32) {
+    let slot = t.slot(path)
+    assert slot != NONE
+    let w = Wire {}
+    w.word(EV_NATIVE)
+    w.word(E_ACCESSIBILITY_ACTION)
+    w.word(slot)
+    w.word(1)
+    w.word(1)
+    w.num((index + 1).to_f32())
+    t.feed(w)
+}
+
 priv fn Test.numbers<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, slot: u32, name: u32, values: Vec<f32>) {
     let w = Wire {}
     w.word(EV_NATIVE)
@@ -551,6 +644,15 @@ pub fn Test.wait<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, 
         w.word(token)
         t.feed(w)
     }
+}
+
+/// One frame passes, `ms` later, as the phone's clock says.
+pub fn Test.frame<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, ms: f32) {
+    t.now += ms.to_i64()
+    let w = Wire {}
+    w.word(EV_FRAME)
+    w.num(ms)
+    t.feed(w)
 }
 
 pub fn Test.settle<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>) {

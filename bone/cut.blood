@@ -1,7 +1,12 @@
 /// Reads the list of changes that `Runtime` writes. Both phones use it.
 namespace bone
 
-pub struct Cut { at: u64 = 0 }
+pub struct Cut {
+    at: u64 = 0
+    /// The last animate order, for the phone that carries it out.
+    pub anim_ms: f32 = 0.0
+    pub anim_bouncy: bool = false
+}
 
 priv fn Cut.next(mut c: Cut, w: Vec<u32>) -> u32 {
     c.at += 1
@@ -25,6 +30,8 @@ pub const CHANGE_PAINT: u32 = 2
 pub const CHANGE_INSIDE: u32 = 4
 /// Anything else. Only this can change a size, so only then is the page laid out again.
 pub const CHANGE_REST: u32 = 8
+/// The blur, or the light on a picture. Neither changes its size.
+pub const CHANGE_LIGHT: u32 = 16
 
 /// One change, as a phone has to carry it out. `kids` are the slots of the views inside, in their order.
 pub enum Change {
@@ -43,8 +50,29 @@ pub enum Change {
     /// Whether the app has a use for the back gesture.
     Back { on: bool }
     Measure { slot: u32 }
+    /// A fast change of a view that is already there: no tree diff, no layout.
+    Pose { slot: u64, pose: Pose }
     /// Nothing for a phone to do.
     Pass
+}
+
+priv fn Cut.pose(mut c: Cut, w: Vec<u32>) -> Pose {
+    let move_x = std.f32.from_bits(c.next(w))
+    let move_y = std.f32.from_bits(c.next(w))
+    let scale = std.f32.from_bits(c.next(w))
+    let rotate = std.f32.from_bits(c.next(w))
+    let rotate_x = std.f32.from_bits(c.next(w))
+    let rotate_y = std.f32.from_bits(c.next(w))
+    let opacity = std.f32.from_bits(c.next(w))
+    let hidden = c.next(w) != 0
+    let _camera = std.f32.from_bits(c.next(w))
+    let lx = std.f32.from_bits(c.next(w))
+    let ly = std.f32.from_bits(c.next(w))
+    let shine = std.f32.from_bits(c.next(w))
+    let shade = std.f32.from_bits(c.next(w))
+    let gloss = std.f32.from_bits(c.next(w))
+    let gloss_at = std.f32.from_bits(c.next(w))
+    Pose { move_x, move_y, scale, rotate, rotate_x, rotate_y, opacity, hidden, light: Light { x: lx, y: ly, shine, shade, gloss, gloss_at } }
 }
 
 priv fn Cut.kids(mut c: Cut, w: Vec<u32>) -> Vec<u64> {
@@ -95,11 +123,18 @@ pub fn Cut.change(mut c: Cut, w: Vec<u32>) -> Option<Change> {
     if op == OP_CANCEL { return .Some(.Cancel { token: c.next(w) }) }
     if op == OP_BACK { return .Some(.Back { on: c.next(w) == 1 }) }
     if op == OP_MEASURE { return .Some(.Measure { slot: c.next(w) }) }
+    if op == OP_POSE {
+        let slot = c.next(w).to_u64()
+        return .Some(.Pose { slot, pose: c.pose(w) })
+    }
+    if op == OP_ANIMATE {
+        c.anim_ms = std.f32.from_bits(c.next(w))
+        c.anim_bouncy = c.next(w) & A_BOUNCY != 0
+        return .Some(.Pass)
+    }
     if op == OP_NAMES || op == OP_LISTEN {
         let _ = c.next(w)
         let _ = c.str(w)
-    } else if op == OP_ANIMATE {
-        c.at += 2
     } else if op == OP_CLEAR_TIMER {
         c.at += 1
     } else {
@@ -122,6 +157,7 @@ priv fn change_of(key: u32) -> u32 {
     if key == K_TRANSFORM || key == K_OPACITY { return CHANGE_MOVES }
     if key == K_BACKGROUND_COLOR || key == K_BORDER_COLOR || key == K_BOX_SHADOW || key == K_EXPERIMENTAL_BACKGROUND_IMAGE { return CHANGE_PAINT }
     if key == K_BORDER_RADIUS || key == K_BORDER_TOP_LEFT_RADIUS || key == K_BORDER_TOP_RIGHT_RADIUS || key == K_BORDER_BOTTOM_LEFT_RADIUS || key == K_BORDER_BOTTOM_RIGHT_RADIUS { return CHANGE_PAINT }
+    if key == K_BLUR_EFFECT || key == K_LIGHT { return CHANGE_LIGHT }
     CHANGE_REST
 }
 
@@ -131,13 +167,16 @@ priv fn Cut.skip_props(mut c: Cut, w: Vec<u32>) -> u32 {
     let does: u32 = 0
     for _ in 0..count {
         let head = c.next(w)
+        let key = head & 0xFFFF
         let kind = head >> 16
-        does |= change_of(head & 0xFFFF)
+        does |= change_of(key)
         if kind == T_STR || kind == T_JSON || kind == T_ASSET {
             c.at += (w[c.at].to_u64() + 3) / 4 + 1
         } else if kind == T_TRANSFORM {
-            c.at += 4
-        } else if kind == T_SHADOW || kind == T_GRADIENT {
+            c.at += 7
+        } else if kind == T_GRADIENT {
+            c.at += if key == K_LIGHT { 6 } else { 16 }
+        } else if kind == T_SHADOW {
             c.at += 3
         } else if kind == T_NAME_LIST {
             c.at += w[c.at].to_u64() + 1

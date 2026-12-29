@@ -17,6 +17,8 @@ pub struct Spring {
     to: f32
     motion: Motion
     turn: u32
+    /// It was still on its way at the last frame.
+    moved: bool = false
 }
 
 priv const STEP: f32 = 0.004
@@ -72,8 +74,35 @@ pub fn View.spring_from<Msg>(mut v: View<Msg>, key: str, from: f32, to: f32, mot
     v.spring_at(id, to, motion)
 }
 
-pub fn View.advance_springs<Msg>(mut v: View<Msg>, dt: f32) {
-    for i in 0..v.springs.len() { v.springs[i].advance(dt) }
+/// Moves every spring one step. False when all were already at rest.
+pub fn View.advance_springs<Msg>(mut v: View<Msg>, dt: f32) -> bool {
+    let moved = false
+    for i in 0..v.springs.len() {
+        v.springs[i].moved = !v.springs[i].rests()
+        if !v.springs[i].moved { continue }
+        moved = true
+        v.springs[i].advance(dt)
+    }
+    moved
+}
+
+/// Whether any spring is still on its way.
+pub fn View.springs_awake<Msg>(v: View<Msg>) -> bool {
+    for s in v.springs { if !s.rests() { return true } }
+    false
+}
+
+/// Whether a spring moves something that the pose function does not know, such as a pressed button or a sheet that arrives.
+pub fn View.springs_need_draw<Msg>(v: View<Msg>, posed: Vec<Id>) -> bool {
+    for s in v.springs { if (s.moved || !s.rests()) && !posed.contains(s.id) { return true } }
+    false
+}
+
+/// Where each spring stands now, for a pose function that reads it without a drawing.
+pub fn View.spring_values<Msg>(v: View<Msg>) -> Vec<(Id, f32)> {
+    let out: Vec<(Id, f32)> = []
+    for s in v.springs { out.push((s.id, s.x)) }
+    out
 }
 
 pub fn View.drop_springs<Msg>(mut v: View<Msg>) {

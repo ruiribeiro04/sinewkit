@@ -32,6 +32,21 @@ pub fn Droid.bars_open(d: Droid) needs { Vm, std.Unsafe } {
         d.run(window, BAR_COLOR, [0])
         d.run(window, NAV_COLOR, [0])
     }
+    // The page goes under the camera in landscape too, and `bars_room` takes the cutout from the insets.
+    let attrs = d.obj(window, WINDOW_ATTRS, [0])
+    if attrs != 0 {
+        let sdk = d.get(D_SDK)
+        let mode = if sdk >= 30 { 3 } else { 1 }
+        if d.int_field(attrs, c"android/view/WindowManager$$LayoutParams", c"layoutInDisplayCutoutMode") != mode {
+            d.set_int_field(attrs, c"android/view/WindowManager$$LayoutParams", c"layoutInDisplayCutoutMode", mode)
+            d.run(window, SET_ATTRS, [attrs])
+        }
+    }
+    // No translucent scrim of the phone over a page that paints its own colour.
+    if d.get(D_SDK) >= 29 {
+        d.run(window, SET_NAV_CONTRAST, [jb(false)])
+        d.run(window, SET_STATUS_CONTRAST, [jb(false)])
+    }
     if d.bars_new() { d.run(window, BARS_FIT, [0]) } else { d.run(d.get(D_ROOT), SYSTEM_UI, [ji(BARS_OLD_DARK)]) }
 }
 
@@ -69,16 +84,17 @@ pub fn Droid.bars_room(d: Droid) -> Bars needs { Vm, std.Unsafe } {
     if !d.bars_new() {
         let low = d.int(all, STABLE_B, [0])
         let bottom = d.int(all, INSET_B, [0])
-        return Bars {
-            left: d.int(all, INSET_L, [0]), top: d.int(all, INSET_T, [0]), right: d.int(all, INSET_R, [0])
-            bottom: std.num.min(low, bottom), keys: std.num.max(bottom - low, 0)
-        }
+        let (bar, keys) = bars_low(std.num.min(low, bottom), if bottom > low { bottom } else { 0 })
+        return Bars { left: d.int(all, INSET_L, [0]), top: d.int(all, INSET_T, [0]), right: d.int(all, INSET_R, [0]), bottom: bar, keys }
     }
     let safe = d.obj(all, BARS_ROOM, [ji(d.still_int(BARS_ALL, [0]) | d.still_int(BARS_CUTOUT, [0]))])
     let keys = d.obj(all, BARS_ROOM, [ji(d.still_int(BARS_KEYS, [0]))])
-    let bottom = d.bars_side(safe, c"bottom")
-    // The keyboard covers the bar at the bottom too.
-    Bars { left: d.bars_side(safe, c"left"), top: d.bars_side(safe, c"top"), right: d.bars_side(safe, c"right"), bottom, keys: std.num.max(d.bars_side(keys, c"bottom") - bottom, 0) }
+    let (bottom, keys) = bars_low(d.bars_side(safe, c"bottom"), d.bars_side(keys, c"bottom"))
+    Bars { left: d.bars_side(safe, c"left"), top: d.bars_side(safe, c"top"), right: d.bars_side(safe, c"right"), bottom, keys }
 }
+
+/// The bar at the bottom and the keyboard, both from the edge of the screen. The keyboard covers the bar: the page then ends at the
+/// keyboard, and no bar is left to keep away from.
+pub fn bars_low(bar: i32, keys: i32) -> (i32, i32) { if keys > bar { (0, keys) } else { (bar, 0) } }
 
 priv fn Droid.bars_side(d: Droid, room: u64, side: std.ffi.CStr) -> i32 needs { Vm, std.Unsafe } { d.int_field(room, c"android/graphics/Insets", side) }

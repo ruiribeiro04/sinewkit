@@ -35,6 +35,28 @@ pub const ANNOUNCE: Java = Java { at: 749, on: c"android/view/View", name: c"ann
 pub const SET_BOTTOM: Java = Java { at: 750, on: c"android/view/View", name: c"setBottom", sig: c"(I)V" }
 pub const TELL_READER: Java = Java { at: 751, on: c"android/view/View", name: c"sendAccessibilityEvent", sig: c"(I)V" }
 
+/// A custom action of a screen reader was chosen; the slot is in `about`.
+pub const AT_ACTION: u32 = 62
+/// A touch on the content of a scroll view that may have been meant for a small button nearby.
+pub const AT_HIT: u32 = 63
+
+/// The slot kept on a view that has custom actions.
+pub fn action_slot(d: Droid, view: u64) -> u32 needs { Vm, std.Unsafe } {
+    let tag = d.obj(view, GET_TAG_KEY, [ji(TAG_SLOT)])
+    if tag == 0 { return NONE }
+    d.int(tag, NUMBER, [0]).to_u32()
+}
+
+/// Tells the app that action `index` of `slot` was chosen.
+pub fn view_action(mut w: Wire, slot: u32, index: u32) {
+    w.word(EV_NATIVE)
+    w.word(E_ACCESSIBILITY_ACTION)
+    w.word(slot)
+    w.word(1)
+    w.word(1)
+    w.num((index + 1).to_f32())
+}
+
 /// The phone's offset from UTC. `now` is the time in milliseconds, because summer time moves it.
 pub fn Droid.zone_word(d: Droid, now: u64) -> u32 needs { Vm, std.Unsafe } { offset_word((d.int(d.still(ZONE, [0]), ZONE_OFFSET, [now]) / 1000).to_i64()) }
 
@@ -78,7 +100,7 @@ pub fn Tree.refresh_over(t: Tree, node: u32) -> (u32, u32) {
 pub fn DroidHost.tug<S, Msg>(mut h: DroidHost<S, Msg>, mut w: Wire, slot: u32, e: u64) -> bool needs { Vm, std.Unsafe } {
     let d = h.d
     let t = h.app.view.tree
-    let node = h.nodes[slot.to_u64()]
+    let node = h.node_of(slot.to_u64())
     if node == NONE { return false }
     let (over, scroll) = t.refresh_over(node)
     if over == NONE { return false }
@@ -126,7 +148,7 @@ priv fn DroidHost.ball<S, Msg>(mut h: DroidHost<S, Msg>, slot: u64) -> u64 needs
         let ball = d.hold(d.make(NEW_BOX, [me]))
         let wheel = d.make(NEW_SPINNER, [me])
         d.run(wheel, SET_PLACE, [d.make(NEW_PLACE, [ji(px(24.0, k)), ji(px(24.0, k)), ji(17)])])
-        let tint = h.app.view.tree.attr_bits(h.nodes[slot], K_COLORS)
+        let tint = h.app.view.tree.attr_bits(h.node_of(slot), K_COLORS)
         if tint != 0 { d.run(wheel, SPIN_TINT, [d.still(ONE_COLOR, [tint.to_u64()])]) }
         d.run(ball, ADD_AT, [wheel, ji(-1)])
         // At the top, in the middle.
@@ -166,6 +188,33 @@ pub fn DroidHost.voice<S, Msg>(mut h: DroidHost<S, Msg>, o: u64, i: u64, slot: u
     let t = h.app.view.tree
     let node = i.to_u32()
     let view = h.parts[slot].view
+    // A picture or shape with no meaning of its own is passed over, with everything inside.
+    if t.attr_true(node, K_A11Y_DECORATIVE) {
+        if !h.parts[slot].quiet {
+            h.parts[slot].quiet = true
+            d.run(o, SET_HEARD, [ji(4)])
+        }
+        return
+    }
+    if h.parts[slot].quiet {
+        h.parts[slot].quiet = false
+        d.run(o, SET_HEARD, [ji(0)])
+    }
+    let live = if t.attr(node, K_LIVE_REGION) == NONE { 0 } else if t.attr_true(node, K_LIVE_REGION) { 1 } else { 2 }
+    d.run(o, SET_LIVE, [ji(live)])
+    let state_text = t.attr_str(node, K_A11Y_STATE)
+    d.run(o, SET_TAG_KEY, [ji(TAG_STATE), if state_text.len() > 0 { d.words(state_text) } else { 0 }])
+    let labels = ""
+    let count: u32 = 0
+    for a in t.acts {
+        if a.node == node {
+            if count > 0 { labels.push("\n") }
+            labels.push(a.label)
+            count += 1
+        }
+    }
+    d.run(o, SET_TAG_KEY, [ji(TAG_ACTIONS), if count > 0 { d.words(labels) } else { 0 }])
+    d.run(o, SET_TAG_KEY, [ji(TAG_SLOT), if count > 0 { d.box_int(slot.to_i32()) } else { 0 }])
     let press = t.nodes[i].flags & F_PRESS != 0
     let name = t.attr_str(node, K_ACCESSIBILITY_LABEL)
     // The phone's own controls speak for themselves.
@@ -239,6 +288,26 @@ pub fn describe(env: u64, this: u64, view: u64, info: u64) needs { Vm, std.Unsaf
     // The name of the long press.
     let note = d.obj(view, GET_NOTE, [0])
     if note != 0 { d.run(info, INFO_ACT, [d.make(NEW_ACT, [ji(32), note])]) }
+    // Named actions, in the order they were added.
+    let acts = d.obj(view, GET_TAG_KEY, [ji(TAG_ACTIONS)])
+    if acts != 0 {
+        let all = d.str(acts)
+        let index: i32 = 0
+        for label in all.split("\n") {
+            if label.len() > 0 { d.run(info, INFO_ACT, [d.make(NEW_ACT, [ji(ACTION_BASE + index), d.words(label)])]) }
+            index += 1
+        }
+    }
+    // What the control says about its state, such as "2 of 5 chosen".
+    let state_tag = d.obj(view, GET_TAG_KEY, [ji(TAG_STATE)])
+    if state_tag != 0 {
+        let state_word = d.str(state_tag)
+        if d.get(D_SDK) >= 30 {
+            d.run(info, INFO_STATE, [d.words(state_word)])
+        } else {
+            d.run(d.obj(info, INFO_EXTRAS, [0]), PUT_WORDS, [d.words("androidx.view.accessibility.AccessibilityNodeInfoCompat.STATE_DESCRIPTION_KEY"), d.words(state_word)])
+        }
+    }
     // Android has no class for a link in a page. This is how its own library names one.
     if role == S_LINK { d.run(d.obj(info, INFO_EXTRAS, [0]), PUT_WORDS, [d.words("AccessibilityNodeInfo.roleDescription"), d.words("link")]) }
 }

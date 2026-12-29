@@ -292,12 +292,7 @@ priv fn pick_folder() -> str needs { Kit } {
 }
 
 /// The place in the phone of an address such as "file:picked/17-0.jpg", or nothing when it is no file.
-pub fn pick_path(link: str) -> str needs { Kit } {
-    if link.starts_with(PICK_FOLDER) { return "${pick_folder()}${link[PICK_FOLDER.len()..link.len()]}" }
-    if link.starts_with("file:///") { return link[7..link.len()].clone() }
-    if link.starts_with("file:/") { return link[5..link.len()].clone() }
-    ""
-}
+pub fn pick_path(link: str) -> str needs { Kit } { pick_link_path(pick_folder(), link) }
 
 /// The place for a new file, and its address. `mark` tells apart those that come in the same moment.
 priv fn pick_new(mark: str, name: str) -> (str, str) needs { Kit, PickKit } {

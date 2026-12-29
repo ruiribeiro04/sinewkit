@@ -53,7 +53,7 @@ pub fn Cmds.cancel<Msg>(mut c: Cmds<Msg>, path: str) { c.list.push(.Cancel { id:
 /// At once, so that an answer which arrives together with the message is not heard either.
 pub fn Runtime.net_cancel<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, id: Id) {
     for i in 0..r.view.tasks.len() {
-        if r.view.tasks[i].id != id || r.view.tasks[i].kind != TASK_CALL || r.view.tasks[i].token == 0 { continue }
+        if r.view.tasks[i].id != id || (r.view.tasks[i].kind != TASK_CALL && r.view.tasks[i].kind != TASK_STREAM) || r.view.tasks[i].token == 0 { continue }
         r.out.word(OP_CANCEL)
         r.out.word(r.view.tasks[i].token)
         r.view.tasks[i].token = 0
@@ -83,7 +83,7 @@ pub const NET_WHOLE: f64 = 300.0
 
 /// A request, as `net_send` and `net_fetch` take it. `timeout` is in seconds, 0 when the app said nothing. `most`: Android gives up when more
 /// bytes than that come, 0 is no limit. `fresh`: the iPhone does not answer from its cache.
-pub struct NetAsk { pub url: str = "", pub method: str = "GET", pub has_body: bool = false, pub body: str = "", pub timeout: f64 = 0.0, pub headers: Vec<(str, str)> = [], pub most: u64 = 0, pub fresh: bool = false }
+pub struct NetAsk { pub url: str = "", pub method: str = "GET", pub has_body: bool = false, pub body: str = "", pub timeout: f64 = 0.0, pub quiet: f64 = 0.0, pub secret: str = "", pub body_secret: str = "", pub body_secret_forget: bool = false, pub token: str = "", pub headers: Vec<(str, str)> = [], pub most: u64 = 0, pub fresh: bool = false }
 
 /// From the words that `View.fetch` sends: address, "method", its name, perhaps "body" and its text, perhaps "timeout" and its seconds,
 /// "headers", then pairs of name and value. A picture has only the address.
@@ -102,6 +102,27 @@ pub fn net_ask(t: Vec<str>) -> NetAsk {
         if n.len() == 1 && n[0] > 0.0 { a.timeout = n[0] }
         i += 2
     }
+    if i + 1 < t.len() && t[i] == "silence" {
+        let n = list_numbers(t[i + 1])
+        if n.len() == 1 && n[0] > 0.0 { a.quiet = n[0] }
+        i += 2
+    }
+    if i + 1 < t.len() && t[i] == "secret" {
+        a.secret = t[i + 1].clone()
+        i += 2
+    }
+    if i + 1 < t.len() && t[i] == "bodySecret" {
+        a.body_secret = t[i + 1].clone()
+        i += 2
+    }
+    if i + 1 < t.len() && t[i] == "bodySecretForget" {
+        a.body_secret_forget = t[i + 1] == "1"
+        i += 2
+    }
+    if i + 1 < t.len() && t[i] == "token" {
+        a.token = t[i + 1].clone()
+        i += 2
+    }
     // Past the word "headers".
     i += 1
     while i + 1 < t.len() {
@@ -111,11 +132,61 @@ pub fn net_ask(t: Vec<str>) -> NetAsk {
     a
 }
 
+/// The JSON-escaped text of a secret put in a body in place of `{{secret}}`.
+pub fn net_secret_text(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '"' || c == '\\' {
+            out.push_byte('\\')
+            out.push_byte(c)
+        } else if c == 10 {
+            out.push("\\n")
+        } else if c == 13 {
+            out.push("\\r")
+        } else if c == 9 {
+            out.push("\\t")
+        } else if c < 32 {
+            out.push("\\u00")
+            out.push_byte(hex(c >> 4))
+            out.push_byte(hex(c & 15))
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out
+}
+
+/// Replaces every `{{secret}}` in `body` with the JSON-escaped `secret`.
+pub fn net_secret_body(body: str, secret: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < body.len() {
+        if i + 10u64 <= body.len() && body[i..i + 10u64] == "{{secret}}" {
+            out.push(net_secret_text(secret))
+            i += 10u64
+        } else {
+            let c = body.byte(i)
+            if c < 0x80u8 { out.push_byte(c) }
+            else {
+                // Copy a complete UTF-8 sequence.
+                let len: u64 = if c >= 0xF0u8 { 4 } else if c >= 0xE0u8 { 3 } else { 2 }
+                let end = std.num.min(i + len, body.len())
+                out.push(body[i..end])
+                i = end
+                continue
+            }
+            i += 1u64
+        }
+    }
+    out
+}
+
 /// Seconds until the whole request is given up.
 pub fn NetAsk.whole(a: NetAsk) -> f64 { if a.timeout > 0.0 { a.timeout } else { NET_WHOLE } }
 
 /// Seconds without a sign from the server. `usual` when the app said nothing: who allows two minutes waits them out.
-pub fn NetAsk.silence(a: NetAsk, usual: f64) -> f64 { if a.timeout > 0.0 { a.timeout } else { usual } }
+pub fn NetAsk.silence(a: NetAsk, usual: f64) -> f64 { if a.quiet > 0.0 { std.num.min(a.quiet, 86400.0) } else if a.timeout > 0.0 { std.num.min(a.timeout, 86400.0) } else { usual } }
 
 /// The server of an http or https address, in small letters and with its port, or "" when the address is none.
 pub fn net_host(url: str) -> str {

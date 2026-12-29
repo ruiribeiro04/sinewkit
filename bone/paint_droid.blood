@@ -1,0 +1,394 @@
+/// Gradients, shadows, blur and light on Android. `style.blood` says what a box looks like; this file paints it into a cached picture.
+namespace bone
+
+/// The first word of a paint kind in the change list.
+priv fn paint_kind_word(k: PaintKind) -> u32 {
+    match k {
+        .None => 0
+        .Linear => 1
+        .Radial => 2
+        .Sweep => 3
+    }
+}
+
+/// The paint a box draws, if any. `paint` wins over `gradient_to`; a plain colour is not a paint.
+pub fn Style.box_paint(s: Style) -> Paint {
+    if s.paint.kind != .None { return s.paint }
+    if s.gradient_to.argb != 0 { return paint2(.Linear, s.gradient_angle, s.background, s.gradient_to) }
+    Paint {}
+}
+
+/// Where a linear gradient starts and ends, in pixels of a view of this size. The angle is that of `gradient_angle`: 180 down, 90 right.
+pub fn linear_ends(p: Paint, w: f32, h: f32) -> (f32, f32, f32, f32) {
+    let turn = p.angle * std.f32.PI / 180.0
+    let dx = turn.sin()
+    let dy = 0.0 - turn.cos()
+    let half = (dx.abs() * w + dy.abs() * h) / 2.0
+    let cx = w / 2.0
+    let cy = h / 2.0
+    (cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half)
+}
+
+/// The middle and radius of a radial or sweep gradient, in pixels. The radius is in parts of the longer side.
+pub fn radial_of(p: Paint, w: f32, h: f32) -> (f32, f32, f32) {
+    (p.cx * w, p.cy * h, p.radius * std.num.max(w, h))
+}
+
+/// The stops of a paint, sorted and clamped, and how many there are. At most five.
+pub fn paint_stops(p: Paint) -> (u32, [Color; 5], [f32; 5]) {
+    let n = std.num.min(p.count, 5)
+    let cs: [Color; 5] = [CLEAR; 5]
+    let ps: [f32; 5] = [0.0; 5]
+    for i in 0..n.to_u64() {
+        let stop = p.stops[i]
+        cs[i] = stop.color
+        ps[i] = if stop.at < 0.0 { 0.0 } else if stop.at > 1.0 { 1.0 } else { stop.at }
+    }
+    for i in 1..n.to_u64() {
+        let c = cs[i]
+        let a = ps[i]
+        let j = i
+        while j > 0 && ps[j - 1] > a {
+            cs[j] = cs[j - 1]
+            ps[j] = ps[j - 1]
+            j -= 1
+        }
+        cs[j] = c
+        ps[j] = a
+    }
+    for i in 1..n.to_u64() {
+        if ps[i] <= ps[i - 1] {
+            let next = ps[i - 1] + 0.0001
+            ps[i] = if next > 1.0 { 1.0 } else { next }
+        }
+    }
+    (n, cs, ps)
+}
+
+/// Light on a picture, clamped so that no value can leave the view or darken it below nothing.
+@derive(Copy, Eq)
+pub struct LightMap {
+    pub x: f32 = 0.5
+    pub y: f32 = 0.5
+    pub shine: f32 = 0.0
+    pub shade: f32 = 0.0
+    pub gloss: f32 = 0.0
+    pub gloss_at: f32 = 0.5
+}
+
+priv fn clamp01(v: f32) -> f32 { if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } }
+
+priv fn design_gold_light(a: f32) -> Color { rgb(0xF3E5AB).fade(a) }
+
+pub fn light_map(l: Light) -> LightMap {
+    LightMap { x: clamp01(l.x), y: clamp01(l.y), shine: clamp01(l.shine), shade: clamp01(l.shade), gloss: clamp01(l.gloss), gloss_at: clamp01(l.gloss_at) }
+}
+
+pub fn LightMap.on(m: LightMap) -> bool { m.shine > 0.0 || m.shade > 0.0 || m.gloss > 0.0 }
+
+/// Our words to the shader. `content` is the picture the view drew; the rest is the light.
+priv const AGSL: str = "uniform shader content;\nuniform float2 size;\nuniform float2 spot;\nuniform float shine;\nuniform float shade;\nuniform float gloss;\nuniform float gloss_at;\n\nhalf4 main(float2 coord) {\n    half4 c = content.eval(coord);\n    float2 uv = coord / max(size, float2(1.0));\n    float aspect = size.x / max(size.y, 1.0);\n    float2 q = (uv - spot) * float2(aspect, 1.0);\n    float lit = exp(-dot(q, q) * 7.0);\n    float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));\n    float dim = 1.0 - smoothstep(0.0, 0.12, edge);\n    float band_x = (uv.y - gloss_at + (uv.x - 0.5) * 0.28) / 0.035;\n    float band = exp(-band_x * band_x);\n    float r = float(c.r);\n    float g = float(c.g);\n    float b = float(c.b);\n    float a = float(c.a);\n    float dark = 1.0 - shade * dim * 0.12;\n    float3 add = float3(1.0, 0.94, 0.82) * (shine * lit * 0.25) + float3(0.953, 0.898, 0.671) * (gloss * band * 0.30);\n    r = r * dark + a * add.x;\n    g = g * dark + a * add.y;\n    b = b * dark + a * add.z;\n    return half4(r, g, b, a);\n}\n"
+
+/// Where the compiled shader stands in the app's memory: 0 not tried, 1 failed, 2 works.
+priv const D_SHADER: u64 = 29
+
+pub fn DroidHost.draw_plate<S, Msg>(mut h: DroidHost<S, Msg>, i: u64, slot: u64, f: Frame) needs { Vm, std.Unsafe } {
+    let p = h.parts[slot]
+    if p.obj == 0 { return }
+    let s = h.app.view.tree.nodes[i].style
+    if !p.stale && f == p.frame { return }
+    let d = h.d
+    let k = h.env.scale
+    let w = (f.w * k).round().to_i32()
+    let high = (f.h * k).round().to_i32()
+    d.frame()
+    defer d.end_frame()
+    // The shader needs the view's size, which is known only after layout.
+    if p.shade != 0 && w > 0 && high > 0 {
+        d.run(p.shade, P_FLOAT2, [d.words("size"), jf(w.to_f32()), jf(high.to_f32())])
+        if p.lit == 1 {
+            let light = d.still(P_EFFECT_SHADER, [p.shade, d.words("content")])
+            if light != 0 {
+                let effect = build_effect(d, 1, light, p.haze)
+                let kept = d.hold(effect)
+                d.run(p.obj, P_EFFECT, [effect])
+                d.let_go(p.glow)
+                h.parts[slot].glow = kept
+            }
+        }
+    }
+    // The fallback light is a foreground picture, so it must follow the size too.
+    if p.lit == 2 && (f != p.frame || p.stale) { h.overlay_build(p.obj, slot, s, f) }
+    let view = p.view
+    if view == V_SLIDER || is_wheel(view) || view == V_SWITCH_ANDROID || view == V_SPINNER_ANDROID { return }
+    let plate = build_plate(d, s, w, high, k)
+    // A clipping box without paint still needs an outline for `clipToOutline`.
+    if plate == 0 && (view == V_SCROLL || view == V_HSCROLL_ANDROID || s.overflow is .Hidden) {
+        let shape = d.make(NEW_SHAPE, [0])
+        d.run(shape, SHAPE_COLOR, [0])
+        d.round(shape, s, k)
+        plate = shape
+    }
+    if plate != 0 {
+        let kept = d.hold(plate)
+        d.run(p.obj, SET_BACK, [plate])
+        d.let_go(p.plate)
+        h.parts[slot].plate = kept
+    } else {
+        d.run(p.obj, SET_BACK, [0])
+        d.let_go(p.plate)
+        h.parts[slot].plate = 0
+    }
+}
+
+/// A soft shadow, a gradient fill and a border, recorded once for a size, with a transparent outline under them for clipping.
+priv fn build_plate(d: Droid, s: Style, w: i32, h: i32, k: f32) -> u64 needs { Vm, std.Unsafe } {
+    if w <= 0 || h <= 0 { return 0 }
+    let fill = s.box_paint()
+    let has_fill = (fill.kind != .None && fill.count >= 2) || s.background.argb != 0
+    let border = if s.has_edges() { 0.0 } else if s.border_width == UNSET { 0.0 } else { s.border_width }
+    let has_border = border > 0.0 && s.border_color.argb != 0
+    let has_shadow = s.shadow_color.argb >> 24 != 0
+    let round = s.is_round()
+    if !has_fill && !has_border && !has_shadow && !round { return 0 }
+    let c = s.corners()
+    let lim = std.num.min(w, h).to_f32() / 2.0
+    let r: [f32; 4] = [std.num.min(c[0] * k, lim), std.num.min(c[1] * k, lim), std.num.min(c[2] * k, lim), std.num.min(c[3] * k, lim)]
+    let blur = if s.shadow_blur > 0.0 { s.shadow_blur * k / 2.0 } else { 0.0 }
+    let dy = s.shadow_y * k
+    let pad: i32 = if has_shadow { (blur * 2.6 + dy.abs()).ceil().to_i32() + 4 } else { 0 }
+    let pw = w + pad * 2
+    let ph = h + pad * 2
+    let picture = d.make(P_PICTURE, [0])
+    let canvas = d.obj(picture, P_BEGIN, [ji(pw), ji(ph)])
+    let base = pad.to_f32()
+    if has_shadow {
+        let bitmap = d.still(P_BITMAP, [ji(pw), ji(ph), d.constant(c"android/graphics/Bitmap$$Config", c"ARGB_8888", c"Landroid/graphics/Bitmap$$Config;")])
+        if bitmap != 0 {
+            let shadow_canvas = d.make(P_CANVAS, [bitmap])
+            let shadow_paint = d.make(P_PAINT, [1])
+            d.run(shadow_paint, P_COLOR, [argb(s.shadow_color)])
+            d.run(shadow_paint, P_DITHER, [1])
+            d.run(shadow_paint, P_STYLE, [d.constant(c"android/graphics/Paint$$Style", c"FILL", c"Landroid/graphics/Paint$$Style;")])
+            if blur > 0.05 {
+                let _ = d.obj(shadow_paint, P_MASK, [d.make(P_BLUR, [jf(blur), d.constant(c"android/graphics/BlurMaskFilter$$Blur", c"NORMAL", c"Landroid/graphics/BlurMaskFilter$$Blur;")])])
+            }
+            let shadow_path = plate_path(d, base, base + dy, base + w.to_f32(), base + dy + h.to_f32(), r)
+            d.run(shadow_canvas, P_DRAW_PATH, [shadow_path, shadow_paint])
+            d.run(canvas, P_DRAW_BITMAP, [bitmap, jf(0.0), jf(0.0), 0])
+        }
+    }
+    let brush = d.make(P_PAINT, [1])
+    d.run(brush, P_DITHER, [1])
+    d.run(brush, P_ANTIALIAS, [1])
+    d.run(brush, P_STYLE, [d.constant(c"android/graphics/Paint$$Style", c"FILL", c"Landroid/graphics/Paint$$Style;")])
+    if has_fill {
+        let fill_path = plate_path(d, base, base, base + w.to_f32(), base + h.to_f32(), r)
+        let shader = if fill.kind != .None && fill.count >= 2 { make_shader(d, fill, w.to_f32(), h.to_f32(), k, base) } else { 0 }
+        if shader != 0 {
+            let _ = d.obj(brush, P_SET_SHADER, [shader])
+            d.run(brush, P_COLOR, [argb(BLACK)])
+        } else {
+            d.run(brush, P_COLOR, [argb(s.background)])
+        }
+        d.run(canvas, P_DRAW_PATH, [fill_path, brush])
+    }
+    if has_border {
+        let bw = border * k
+        let inset = std.num.min(bw / 2.0, lim - 0.5)
+        let safe = if inset < 0.0 { 0.0 } else { inset }
+        let inner: [f32; 4] = [std.num.max(r[0] - safe, 0.0), std.num.max(r[1] - safe, 0.0), std.num.max(r[2] - safe, 0.0), std.num.max(r[3] - safe, 0.0)]
+        let border_path = plate_path(d, base + safe, base + safe, base + w.to_f32() - safe, base + h.to_f32() - safe, inner)
+        let _ = d.obj(brush, P_SET_SHADER, [0])
+        d.run(brush, P_COLOR, [argb(s.border_color)])
+        d.run(brush, P_STYLE, [d.constant(c"android/graphics/Paint$$Style", c"STROKE", c"Landroid/graphics/Paint$$Style;")])
+        d.run(brush, P_WIDTH, [jf(bw)])
+        d.run(canvas, P_DRAW_PATH, [border_path, brush])
+    }
+    d.run(picture, P_END, [0])
+    let picture_drawable = d.make(P_PICTURE_VIEW, [picture])
+    // A transparent shape only gives the outline, so that children clip to the corners as they did with a shape background.
+    let outline = d.make(NEW_SHAPE, [0])
+    d.run(outline, SHAPE_COLOR, [0])
+    d.round(outline, s, k)
+    let layer = d.make(P_LAYER, [d.list(c"android/graphics/drawable/Drawable", [picture_drawable, outline])])
+    if layer != 0 && pad > 0 {
+        d.run(layer, P_INSET, [ji(0), ji(-pad), ji(-pad), ji(-pad), ji(-pad)])
+    }
+    layer
+}
+
+priv fn plate_path(d: Droid, left: f32, top: f32, right: f32, bottom: f32, r: [f32; 4]) -> u64 needs { Vm, std.Unsafe } {
+    let rect = d.make(P_RECTF, [jf(left), jf(top), jf(right), jf(bottom)])
+    let path = d.make(P_PATH, [0])
+    let radii = d.floats([r[0], r[0], r[1], r[1], r[2], r[2], r[3], r[3]])
+    d.run(path, P_ROUND_PATH, [rect, radii, d.constant(c"android/graphics/Path$$Direction", c"CW", c"Landroid/graphics/Path$$Direction;")])
+    path
+}
+
+priv fn make_shader(d: Droid, p: Paint, w: f32, h: f32, k: f32, pad: f32) -> u64 needs { Vm, std.Unsafe } {
+    let (n, cs, ps) = paint_stops(p)
+    if n < 2 { return 0 }
+    let colors: Vec<i32> = []
+    let places: Vec<f32> = []
+    for i in 0..n.to_u64() {
+        colors.push(cs[i].argb.to_i32())
+        places.push(ps[i])
+    }
+    let c = d.ints(colors)
+    let f = d.floats(places)
+    let tile = d.constant(c"android/graphics/Shader$$TileMode", c"CLAMP", c"Landroid/graphics/Shader$$TileMode;")
+    match p.kind {
+        .Linear => {
+            let (x0, y0, x1, y1) = linear_ends(p, w, h)
+            d.make(P_LINEAR, [jf(x0 + pad), jf(y0 + pad), jf(x1 + pad), jf(y1 + pad), c, f, tile])
+        }
+        .Radial => {
+            let (cx, cy, radius) = radial_of(p, w, h)
+            if radius <= 0.0 { 0 } else { d.make(P_RADIAL, [jf(cx + pad), jf(cy + pad), jf(radius), c, f, tile]) }
+        }
+        .Sweep => {
+            let (cx, cy, _) = radial_of(p, w, h)
+            // Half a pixel keeps the middle between rows: Skia's sweep angle flips on the exact centre row.
+            d.make(P_SWEEP, [jf(cx + pad + 0.5), jf(cy + pad + 0.5), c, f])
+        }
+        .None => 0
+    }
+}
+
+/// The AGSL of this view, made once and kept in the part. Zero means that Android has no shader here, or it failed to compile.
+priv fn DroidHost.ensure_shader<S, Msg>(mut h: DroidHost<S, Msg>, slot: u64) -> u64 needs { Vm, std.Unsafe } {
+    let d = h.d
+    if h.parts[slot].shade != 0 { return h.parts[slot].shade }
+    if d.get(D_SHADER) == 1 { return 0 }
+    let made = d.make(P_SHADER, [d.words(AGSL)])
+    if made == 0 {
+        d.set(D_SHADER, 1)
+        return 0
+    }
+    d.set(D_SHADER, 2)
+    let kept = d.hold(made)
+    h.parts[slot].shade = kept
+    kept
+}
+
+/// Blur, and the light on a picture. On Android 13 and later the light is one shader over the view; elsewhere a picture of gradients
+/// lies in front of it. Changing only these never lays the page out again.
+pub fn DroidHost.dress_light<S, Msg>(mut h: DroidHost<S, Msg>, o: u64, slot: u64, s: Style) needs { Vm, std.Unsafe } {
+    let d = h.d
+    let k = h.env.scale
+    d.frame()
+    defer d.end_frame()
+    let map = light_map(s.light)
+    let want = map.on()
+    let blur = if s.blur > 0.0 && d.get(D_SDK) >= 31 { s.blur * k } else { 0.0 }
+    let shader = if want && d.get(D_SDK) >= 33 { h.ensure_shader(slot) } else { 0 }
+    let old = h.parts[slot].lit
+    let mode: u32 = if want && shader != 0 { 1 } else if want { 2 } else { 0 }
+    let f = h.parts[slot].frame
+    let fw = f.w * k
+    let fh = f.h * k
+    if mode == 1 {
+        d.run(shader, P_FLOAT2, [d.words("spot"), jf(map.x), jf(map.y)])
+        d.run(shader, P_FLOAT1, [d.words("shine"), jf(map.shine)])
+        d.run(shader, P_FLOAT1, [d.words("shade"), jf(map.shade)])
+        d.run(shader, P_FLOAT1, [d.words("gloss"), jf(map.gloss)])
+        d.run(shader, P_FLOAT1, [d.words("gloss_at"), jf(map.gloss_at)])
+        if fw > 0.0 && fh > 0.0 { d.run(shader, P_FLOAT2, [d.words("size"), jf(fw), jf(fh)]) }
+    }
+    let light = if mode == 1 { d.still(P_EFFECT_SHADER, [shader, d.words("content")]) } else { 0 }
+    let mode = if mode == 1 && light == 0 { 2 } else { mode }
+    if want && mode == 2 && shader != 0 {
+        // The shader compiled but Android would not take it. Use the picture and do not try again.
+        d.set(D_SHADER, 1)
+        d.let_go(h.parts[slot].shade)
+        h.parts[slot].shade = 0
+        shader = 0
+    }
+    if mode == 1 || mode != old || blur != h.parts[slot].haze {
+        let effect = build_effect(d, mode, light, blur)
+        let kept = d.hold(effect)
+        d.run(o, P_EFFECT, [effect])
+        d.let_go(h.parts[slot].glow)
+        h.parts[slot].glow = kept
+        h.parts[slot].lit = mode
+        h.parts[slot].haze = blur
+    }
+    if mode == 1 { d.run(o, P_INVALIDATE, [0]) }
+    if mode == 2 {
+        // Below Android 13 the picture is in front of the view. A view with drawn edges owns its foreground already.
+        if !h.parts[slot].inked { h.overlay_build(o, slot, s, f) }
+    } else if old == 2 && !h.parts[slot].inked {
+        d.run(o, P_FRONT, [0])
+    }
+}
+
+priv fn build_effect(d: Droid, mode: u32, light: u64, blur: f32) -> u64 needs { Vm, std.Unsafe } {
+    let tile = d.constant(c"android/graphics/Shader$$TileMode", c"DECAL", c"Landroid/graphics/Shader$$TileMode;")
+    let soft = if blur > 0.0 { d.still(P_EFFECT_BLUR, [jf(blur), jf(blur), tile]) } else { 0 }
+    if mode == 1 {
+        if light == 0 { return soft }
+        if soft != 0 { return d.still(P_EFFECT_CHAIN, [light, soft]) }
+        return light
+    }
+    soft
+}
+
+/// A picture of the light, for Android below 13: a soft spot, shade on the edges, and a narrow gold band.
+priv fn DroidHost.overlay_build<S, Msg>(mut h: DroidHost<S, Msg>, o: u64, slot: u64, s: Style, f: Frame) needs { Vm, std.Unsafe } {
+    let d = h.d
+    let k = h.env.scale
+    let w = (f.w * k).round().to_i32()
+    let high = (f.h * k).round().to_i32()
+    if w <= 0 || high <= 0 { return }
+    let map = light_map(s.light)
+    let picture = d.make(P_PICTURE, [0])
+    let canvas = d.obj(picture, P_BEGIN, [ji(w), ji(high)])
+    let brush = d.make(P_PAINT, [1])
+    d.run(brush, P_DITHER, [1])
+    let tile = d.constant(c"android/graphics/Shader$$TileMode", c"CLAMP", c"Landroid/graphics/Shader$$TileMode;")
+    let spots = d.floats([0.0, 1.0])
+    if map.shine > 0.0 {
+        let radius = std.num.max(w.to_f32(), high.to_f32()) * 0.7
+        let c = d.ints([WHITE.fade(map.shine * 0.25).argb.to_i32(), WHITE.fade(0.0).argb.to_i32()])
+        let shader = d.make(P_RADIAL, [jf(map.x * w.to_f32()), jf(map.y * high.to_f32()), jf(radius), c, spots, tile])
+        if shader != 0 {
+            let _ = d.obj(brush, P_SET_SHADER, [shader])
+            d.run(canvas, P_DRAW_RECT, [jf(0.0), jf(0.0), jf(w.to_f32()), jf(high.to_f32()), brush])
+        }
+    }
+    if map.shade > 0.0 {
+        let dark = BLACK.fade(map.shade * 0.12).argb.to_i32()
+        let clear = BLACK.fade(0.0).argb.to_i32()
+        let c = d.ints([dark, clear])
+        let wf = w.to_f32()
+        let hf = high.to_f32()
+        for edge in 0..4u64 {
+            let (x0, y0, x1, y1): (f32, f32, f32, f32) = match edge {
+                0 => (0.0, 0.0, 0.0, hf * 0.35)
+                1 => (0.0, hf, 0.0, hf * 0.65)
+                2 => (0.0, 0.0, wf * 0.35, 0.0)
+                _ => (wf, 0.0, wf * 0.65, 0.0)
+            }
+            let shader = d.make(P_LINEAR, [jf(x0), jf(y0), jf(x1), jf(y1), c, spots, tile])
+            if shader != 0 {
+                let _ = d.obj(brush, P_SET_SHADER, [shader])
+                d.run(canvas, P_DRAW_RECT, [jf(0.0), jf(0.0), jf(wf), jf(hf), brush])
+            }
+        }
+    }
+    if map.gloss > 0.0 {
+        let y = map.gloss_at * high.to_f32()
+        let half = std.num.max(high.to_f32() * 0.055, 4.0)
+        let gold = rgb(0xD4AF37)
+        let c = d.ints([gold.fade(0.0).argb.to_i32(), design_gold_light(map.gloss * 0.30).argb.to_i32(), gold.fade(0.0).argb.to_i32()])
+        let stops = d.floats([0.0, 0.5, 1.0])
+        let shader = d.make(P_LINEAR, [jf(0.0), jf(y - half), jf(0.0), jf(y + half), c, stops, tile])
+        if shader != 0 {
+            let _ = d.obj(brush, P_SET_SHADER, [shader])
+            d.run(canvas, P_DRAW_RECT, [jf(0.0), jf(y - half), jf(w.to_f32()), jf(y + half), brush])
+        }
+    }
+    d.run(picture, P_END, [0])
+    d.run(o, P_FRONT, [d.make(P_PICTURE_VIEW, [picture])])
+}

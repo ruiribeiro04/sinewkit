@@ -13,6 +13,20 @@ pub const EV_BACK: u32 = 9
 pub const EV_SOUND: u32 = 10
 /// A text from outside the app, for `View.on_news`.
 pub const EV_NEWS: u32 = 11
+/// The app came back in front, or went out of sight.
+pub const EV_FRONT: u32 = 12
+pub const EV_AWAY: u32 = 13
+/// One event of a `View.stream`: open, bytes, done or failed.
+pub const EV_STREAM: u32 = 14
+/// The app came in front (1) or went away (0).
+pub const EV_FOREGROUND: u32 = 15
+/// Android's back gesture, on its way: how far it went from 0 to 1, and when it was let go.
+pub const EV_BACK_IN: u32 = 16
+pub const EV_BACK_CANCEL: u32 = 17
+/// How the inside of a measured view maps to the screen.
+pub const EV_HIT: u32 = 18
+/// A document could not be written, after a retry. Its name follows.
+pub const EV_DOC_FAILED: u32 = 19
 
 priv const HOLD_DELAY: f32 = 70.0
 priv const HOLD_MIN: f32 = 90.0
@@ -77,6 +91,19 @@ pub struct Runtime<S, Msg> {
     dirty: bool = false
     framing: bool = false
     started: bool = false
+    /// Whether the app is in front, and what a frame's poses need.
+    foreground: bool = true
+    frame_dt: f32 = 0.0
+    pose_active: bool = false
+    pose_still: u32 = 0
+    /// A frame came in, a drag changed something, or a sheet followed a finger.
+    frame_hit: bool = false
+    spring_moved: bool = false
+    fast_drag: bool = false
+    /// The page that a back gesture is moving, to put it back if the app keeps it.
+    back_id: Id = Id {}
+    back_slot: u32 = NONE
+    back_done: bool = false
 }
 
 pub struct Native {
@@ -111,8 +138,18 @@ pub fn Runtime.step<S: std.Storable, Msg: std.Clone + std.Storable>(
     input: [u8],
     draw: fn(S, mut View<Msg>) -> (),
     on: fn(mut S, move Msg, mut Cmds<Msg>) -> (),
+) { r.step_with(input, draw, on, .None) }
+
+/// The same, with a function that writes the poses of what moves without drawing the page again.
+pub fn Runtime.step_with<S: std.Storable, Msg: std.Clone + std.Storable>(
+    mut r: Runtime<S, Msg>,
+    input: [u8],
+    draw: fn(S, mut View<Msg>) -> (),
+    on: fn(mut S, move Msg, mut Cmds<Msg>) -> (),
+    pose: Option<fn(S, mut Poses) -> ()>,
 ) {
     r.out.words.clear()
+    r.frame_dt = 0.0
     let src = Reader {}
     let low = src.word(input)
     let high = src.word(input)
@@ -137,9 +174,26 @@ pub fn Runtime.step<S: std.Storable, Msg: std.Clone + std.Storable>(
         } else if kind == EV_FRAME {
             let dt = src.num(input)
             r.framing = false
-            r.view.advance_springs(dt / 1000.0)
+            r.frame_dt = dt
+            r.frame_hit = true
+            if r.view.advance_springs(dt / 1000.0) { r.spring_moved = true }
             r.sort_frame(dt / 1000.0)
-            r.dirty = true
+            let _ = r.sheet_step(dt / 1000.0)
+            if r.foreground {
+                let wishes = r.view.frames.clone()
+                for w in wishes {
+                    if !r.view.tree.shown(w.node) { continue }
+                    let trail = r.trail(w.node)
+                    r.ask_view(Probe { id: w.id, kind: P_FRAME, trail: move trail, x: dt }, draw, on)
+                }
+            }
+        } else if kind == EV_FOREGROUND {
+            r.foreground = src.word(input) != 0
+        } else if kind == EV_BACK_IN {
+            let progress = src.num(input)
+            r.back_progress(progress)
+        } else if kind == EV_BACK_CANCEL {
+            r.back_restore()
         } else if kind == EV_RECT {
             let slot = src.word(input)
             let x = src.num(input)
@@ -156,6 +210,15 @@ pub fn Runtime.step<S: std.Storable, Msg: std.Clone + std.Storable>(
                 r.press.bottom = y + h
                 r.press.known = true
             }
+        } else if kind == EV_HIT {
+            let slot = src.word(input)
+            let a = src.num(input)
+            let b = src.num(input)
+            let c = src.num(input)
+            let d = src.num(input)
+            let tx = src.num(input)
+            let ty = src.num(input)
+            r.grip_hit(slot, Affine { a, b, c, d, tx, ty })
         } else if kind == EV_REPLY {
             let token = src.word(input)
             let ok = src.word(input) != 0
@@ -172,6 +235,32 @@ pub fn Runtime.step<S: std.Storable, Msg: std.Clone + std.Storable>(
         } else if kind == EV_NEWS {
             let text = src.str(input)
             r.ask_view(Probe { kind: P_NEWS, text: move text }, draw, on)
+        } else if kind == EV_DOC_FAILED {
+            let name = src.str(input)
+            r.ask_view(Probe { kind: P_DOC_FAILED, text: move name }, draw, on)
+        } else if kind == EV_FRONT || kind == EV_AWAY {
+            let at = if kind == EV_FRONT { r.view.front } else { r.view.away }
+            if at != NONE { r.dispatch(r.view.msgs[at.to_u64()].clone(), on) }
+        } else if kind == EV_STREAM {
+            let token = src.word(input)
+            let code = src.word(input)
+            let status = if code == 0 { src.word(input) } else { 0 }
+            let headers: Vec<(str, str)> = []
+            let bytes: Vec<u8> = []
+            let text = ""
+            if code == 0 {
+                let count = src.word(input).to_u64()
+                for _ in 0..count {
+                    let k = src.str(input)
+                    let v = src.str(input)
+                    headers.push((move k, move v))
+                }
+            } else if code == 1 {
+                bytes = stream_read_bytes(mut src, input)
+            } else if code == 3 {
+                text = src.str(input)
+            }
+            r.stream_news(token, code, status, move headers, move bytes, move text, draw, on)
         } else if HAS_KEEP && kind == EV_KEPT {
             let text = src.str(input)
             r.ask_view(Probe { kind: P_KEPT, text: move text }, draw, on)
@@ -182,7 +271,56 @@ pub fn Runtime.step<S: std.Storable, Msg: std.Clone + std.Storable>(
         }
     }
     r.grip_settle(draw, on)
-    if r.dirty && r.started { r.render(draw) }
+    if r.started { r.finish_step(draw, on, pose) }
+    if r.back_done {
+        r.back_restore()
+        r.back_done = false
+    }
+    r.frame_hit = false
+    r.spring_moved = false
+    r.fast_drag = false
+}
+
+/// Draws if anything changed, or sends poses for the frame when the app has a pose function.
+priv fn Runtime.finish_step<S: std.Storable, Msg: std.Clone + std.Storable>(
+    mut r: Runtime<S, Msg>, draw: fn(S, mut View<Msg>) -> (), on: fn(mut S, move Msg, mut Cmds<Msg>) -> (),
+    pose: Option<fn(S, mut Poses) -> ()>,
+) {
+    let fast = r.frame_hit || r.fast_drag
+    let drawn = false
+    if r.dirty {
+        let posed = false
+        if fast && pose is .Some(f) { posed = r.pose_apply(f, false) }
+        if !posed {
+            r.render(draw)
+            drawn = true
+        } else {
+            r.dirty = false
+        }
+    } else if fast {
+        if pose is .Some(f) {
+            let was = r.pose_active
+            let posed = r.pose_apply(f, false)
+            // When a motion ends, one ordinary drawing puts its last value exactly in the tree.
+            if !posed && (was || r.spring_moved || r.view.springs_awake()) {
+                r.render(draw)
+                drawn = true
+            }
+        } else if r.spring_moved || r.view.springs_awake() {
+            r.render(draw)
+        }
+    }
+    if drawn && pose is .Some(f) {
+        // A new state may begin a motion that runs without a drawing of its own.
+        if !r.pose_apply(f, true) { r.pose_active = false }
+    }
+    let want = r.foreground && (r.view.moving || r.pose_active || r.sheets_returning() || r.frame_active())
+    if want && !r.framing {
+        r.framing = true
+        r.out.word(OP_FRAME)
+    } else if !want {
+        r.framing = false
+    }
 }
 
 priv fn Runtime.start<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>) {
@@ -333,6 +471,8 @@ priv fn Runtime.hold<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runt
     r.dirty = true
 }
 
+priv fn Native.late(e: Native) -> i64 { if e.n[4] == UNSET { 0 } else { e.n[4].to_i64() } }
+
 priv fn Runtime.native<S: std.Storable, Msg: std.Clone + std.Storable>(
     mut r: Runtime<S, Msg>,
     e: Native,
@@ -342,9 +482,11 @@ priv fn Runtime.native<S: std.Storable, Msg: std.Clone + std.Storable>(
     if e.name == E_TOUCH_START {
         if r.grip_start(e, draw, on) { r.touch_start(e) }
     } else if e.name == E_TOUCH_MOVE {
+        r.grip.late = e.late()
         r.grip_move(e, draw, on)
         r.touch_move(e)
     } else if e.name == E_TOUCH_END {
+        r.grip.late = e.late()
         r.grip_end(e, draw, on)
         r.touch_end(e, on)
     } else if e.name == E_TOUCH_CANCEL || e.name == E_SCROLL_BEGIN_DRAG {
@@ -435,6 +577,20 @@ priv fn Runtime.touch_end<S: std.Storable, Msg: std.Clone + std.Storable>(mut r:
 priv fn Runtime.held<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, e: Native, draw: fn(S, mut View<Msg>) -> (), on: fn(mut S, move Msg, mut Cmds<Msg>) -> ()) {
     let at = r.view.tree.find_slot(e.slot)
     if at == NONE { return }
+    // A named action of a screen reader, numbered from 1; 0 is the long press.
+    if e.n[0] > 0.0 {
+        let want = (e.n[0] - 1.0).to_u64()
+        let seen: u64 = 0
+        for a in r.view.tree.acts {
+            if a.node != at { continue }
+            if seen == want {
+                r.dispatch(r.view.msgs[a.msg.to_u64()].clone(), on)
+                return
+            }
+            seen += 1
+        }
+        return
+    }
     let m = r.view.tree.nodes[at.to_u64()].long_press
     if m == SPOKEN_OPEN || m == SPOKEN_UP {
         r.spoken_does(at, m, draw, on)
@@ -461,6 +617,8 @@ priv fn Runtime.scrolled<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: 
     let id = r.view.tree.nodes[at.to_u64()].id
     for i in 0..r.view.scrolls.len() {
         if r.view.scrolls[i].id == id {
+            let mark = r.view.scrolls[i].mark
+            if mark >= 0.0 && (r.view.scrolls[i].y > mark) != (e.n[1] > mark) { r.dirty = true }
             r.view.scrolls[i].x = e.n[0]
             r.view.scrolls[i].y = e.n[1]
             if e.n[3] > 0.0 {
@@ -470,6 +628,7 @@ priv fn Runtime.scrolled<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: 
             if e.n[4] != UNSET { r.view.scrolls[i].long = e.n[4] }
             let over = e.n[1] < 0.0
             if r.view.scrolls[i].page && over != r.view.scrolls[i].over { r.dirty = true }
+            if r.view.scrolls[i].sticky { r.dirty = true }
             r.view.scrolls[i].over = over
             if r.view.scrolls[i].stale() { r.dirty = true }
             if r.view.scrolls[i].slip != 0.0 {
@@ -630,6 +789,7 @@ priv fn Runtime.insets<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Ru
 }
 
 priv fn Runtime.go_back<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, on: fn(mut S, move Msg, mut Cmds<Msg>) -> ()) {
+    r.back_done = true
     let at = r.view.back_msg()
     if at != NONE { r.dispatch(r.view.msgs[at.to_u64()].clone(), on) }
 }
@@ -772,6 +932,8 @@ pub fn Runtime.ask_view<S: std.Storable, Msg: std.Clone + std.Storable>(
     r.view.tabbed = std.mem.take(mut r.spare.tabbed)
     r.view.inputs = std.mem.take(mut r.spare.inputs)
     r.view.fonts = std.mem.take(mut r.spare.fonts)
+    r.view.frames = std.mem.take(mut r.spare.frames)
+    r.view.sheets = std.mem.take(mut r.spare.sheets)
     if move reply is .Some(msg) { r.dispatch(move msg, on) }
 }
 
@@ -783,12 +945,44 @@ priv fn Runtime.lend<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runt
     r.spare.tabbed = std.mem.take(mut r.view.tabbed)
     r.spare.inputs = std.mem.take(mut r.view.inputs)
     r.spare.fonts = std.mem.take(mut r.view.fonts)
+    r.spare.frames = std.mem.take(mut r.view.frames)
+    r.spare.sheets = std.mem.take(mut r.view.sheets)
     r.spare.now = r.now
     r.spare.offset = r.offset
     r.spare.pressed = r.view.pressed
     r.spare.focus = r.view.focus
     r.spare.turn = r.view.turn
     r.spare.needs = 0
+}
+
+priv fn stream_read_bytes(mut r: Reader, src: [u8]) -> Vec<u8> {
+    let len = r.word(src).to_u64()
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < len {
+        let word = r.word(src)
+        for b in 0u32..4u32 {
+            if i + b.to_u64() < len { out.push(((word >> (b * 8)) & 255).to_u8()) }
+        }
+        i += 4
+    }
+    out
+}
+
+priv fn Runtime.stream_news<S: std.Storable, Msg: std.Clone + std.Storable>(
+    mut r: Runtime<S, Msg>, token: u32, code: u32, status: u32, move headers: Vec<(str, str)>, move bytes: Vec<u8>, move text: str,
+    draw: fn(S, mut View<Msg>) -> (), on: fn(mut S, move Msg, mut Cmds<Msg>) -> (),
+) {
+    for i in 0..r.view.tasks.len() {
+        if r.view.tasks[i].token != token || r.view.tasks[i].kind != TASK_STREAM { continue }
+        if code == 2 || code == 3 {
+            r.view.tasks[i].token = 0
+            r.view.tasks[i].done = true
+        }
+        let probe = Probe { id: r.view.tasks[i].id, kind: P_STREAM, trail: r.trail(r.view.tasks[i].parent), event: code, status, text: move text, headers: move headers, bytes: move bytes }
+        r.ask_view(move probe, draw, on)
+        return
+    }
 }
 
 priv fn Runtime.answer<S: std.Storable, Msg: std.Clone + std.Storable>(
@@ -826,9 +1020,11 @@ priv fn Runtime.render<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Ru
     r.dirty = false
     if !r.pending.is_empty() { r.aim() }
     r.lend()
+    r.spare.frames.clear()
     r.spare.start(r.env)
     draw(r.state, mut r.spare)
     r.spare.finish()
+    if !same_warm(r.spare.warm, r.view.warm) { r.warm_call() }
     if HAS_RTL { r.spare.rtl_settle() }
     r.spare.scale_letters()
     r.spare.rest_tabs()
@@ -846,6 +1042,7 @@ priv fn Runtime.render<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Ru
     r.view.drop_springs()
     r.view.drop_scrolls()
     r.view.drop_rows()
+    r.view.drop_sheets()
     if r.listening & N_FIELD != 0 { r.sync_inputs() }
     if !r.flips.is_empty() { r.sync_switches() }
     if !r.pulls.is_empty() { r.sync_pulls() }
@@ -857,10 +1054,27 @@ priv fn Runtime.render<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Ru
         r.out.word(OP_BACK)
         r.out.word(if back { 1 } else { 0 })
     }
-    if r.view.moving && !r.framing {
-        r.framing = true
-        r.out.word(OP_FRAME)
+}
+
+priv fn same_warm(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+priv fn Runtime.warm_call<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>) {
+    let out = std.bytes.Bytes.new()
+    out.push_str("[")
+    for i in 0..r.spare.warm.len() {
+        if i > 0 { out.push_str(",") }
+        quote(mut out, r.spare.warm[i])
     }
+    out.push_str("]")
+    r.out.word(OP_CALL)
+    r.out.word(0)
+    r.out.str("pics")
+    r.out.str("warm")
+    r.out.str(out.into_str_lossy())
 }
 
 priv fn Runtime.sync_tasks<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>) {
@@ -880,13 +1094,13 @@ priv fn Runtime.sync_tasks<S: std.Storable, Msg: std.Clone + std.Storable>(mut r
     for j in 0..r.view.tasks.len() {
         let token = r.view.tasks[j].token
         if token == 0 { continue }
-        r.out.word(if r.view.tasks[j].kind == TASK_CALL { OP_CANCEL } else { OP_CLEAR_TIMER })
+        r.out.word(if r.view.tasks[j].kind == TASK_CALL || r.view.tasks[j].kind == TASK_STREAM { OP_CANCEL } else { OP_CLEAR_TIMER })
         r.out.word(token)
     }
 }
 
 priv fn Runtime.begin_task<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, i: u64) {
-    if r.spare.tasks[i].kind != TASK_CALL {
+    if r.spare.tasks[i].kind != TASK_CALL && r.spare.tasks[i].kind != TASK_STREAM {
         r.spare.tasks[i].token = r.set_timer(r.spare.tasks[i].ms)
         return
     }
@@ -900,7 +1114,7 @@ priv fn Runtime.begin_task<S: std.Storable, Msg: std.Clone + std.Storable>(mut r
 }
 
 priv fn Runtime.before_commit<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>) {
-    if r.env.reduce_motion { return }
+    if r.spare.env.reduce_motion { return }
     for i in 0..r.pending.len() {
         if r.pending[i] is .Animate { ms, bouncy } {
             r.out.word(OP_ANIMATE)

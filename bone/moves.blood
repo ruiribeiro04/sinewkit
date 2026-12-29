@@ -75,6 +75,10 @@ pub const M_ASIDE: u32 = 1024
 pub const M_SORT: u32 = 2048
 /// Only on the iPhone, for a scroll view: it scrolls sideways.
 pub const M_STRIP: u32 = 4096
+/// A sheet that may be pulled down from its top. It gives way only when no list inside can scroll that way.
+pub const M_SHEET: u32 = 8192
+/// A finger that came and went without moving, with its place.
+pub const M_TAP: u32 = 16384
 
 /// Whether a view gets a finger that has moved by `dx` and `dy`. `rival` tells that a list around it scrolls in that direction too.
 /// The iPhone asks this once more on its own, so both must agree.
@@ -112,6 +116,8 @@ pub struct GripWish {
     top: f32 = 0.0
     width: f32 = 0.0
     height: f32 = 0.0
+    /// From the phone's points to the inside of the view, for views moved, scaled or turned.
+    hit: Affine = Affine {}
 }
 
 @derive(Copy)
@@ -151,6 +157,8 @@ pub struct Grip {
     x: f32 = 0.0
     y: f32 = 0.0
     spots: Vec<GripSpot> = []
+    /// How long ago the finger was where the last news says, in milliseconds.
+    late: i64 = 0
     span: f32 = 1.0
     scale: f32 = 1.0
     angle: f32 = 0.0
@@ -192,6 +200,14 @@ pub fn View.on_swipe_any<Msg>(mut v: View<Msg>, send: |Swipe| -> Msg) {
     let node = v.parent()
     v.want(node, M_LEFT | M_RIGHT | M_UP | M_FALL)
     if v.probing(v.parent_id(), P_SWIPE) { v.reply = .Some(send(v.probe.swipe)) }
+}
+
+/// A finger that came down on the view that is open and left again without moving: where, from its corner. For a control use `on_press`,
+/// which a screen reader knows too.
+pub fn View.on_tap<Msg>(mut v: View<Msg>, send: |f32, f32| -> Msg) {
+    let node = v.parent()
+    v.want(node, M_TAP)
+    if v.probing(v.parent_id(), P_POINT) { v.reply = .Some(send(v.probe.x, v.probe.y)) }
 }
 
 /// Two fingers on the view that is open: apart, together, and around each other. A drag that is going on ends when the second finger comes.
@@ -302,6 +318,14 @@ pub fn Runtime.grip_rect<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: 
     r.sort_rect(slot, y, h)
 }
 
+/// The phone has told how a view's inside maps to the screen.
+pub fn Runtime.grip_hit<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, slot: u32, hit: Affine) {
+    for i in 0..r.grip.wishes.len() {
+        if r.grip.wishes[i].slot == slot { r.grip.wishes[i].hit = hit }
+    }
+    if r.grip.mine.slot == slot { r.grip.mine.hit = hit }
+}
+
 pub fn Runtime.grip_move<S: std.Storable, Msg: std.Clone + std.Storable>(
     mut r: Runtime<S, Msg>, e: Native, draw: fn(S, mut View<Msg>) -> (), on: fn(mut S, move Msg, mut Cmds<Msg>) -> (),
 ) {
@@ -337,7 +361,8 @@ pub fn Runtime.grip_move<S: std.Storable, Msg: std.Clone + std.Storable>(
     let way = if dx.abs() > dy.abs() { WAY_ACROSS } else { WAY_DOWN }
     for i in 0..r.grip.wishes.len() {
         let w = r.grip.wishes[i]
-        if w.inside & way != 0 || !moves_win(w.wants, dx, dy, w.around & way != 0) { continue }
+        let blocked = if w.wants & M_SHEET != 0 { !r.sheet_clear(w, dx, dy) } else { w.inside & way != 0 }
+        if blocked || !moves_win(w.wants, dx, dy, w.around & way != 0) { continue }
         // It counts from where the finger left the small circle in which nothing was decided, so that nothing jumps.
         let k = MOVES_SLOP / far
         r.grip_take(w, r.grip.from_x + dx * k, r.grip.from_y + dy * k, draw, on)
@@ -351,7 +376,7 @@ pub fn Runtime.grip_move<S: std.Storable, Msg: std.Clone + std.Storable>(
 
 /// Remembers where the finger was lately, for its speed.
 priv fn Runtime.grip_note<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>) {
-    let now = r.now
+    let now = r.now - r.grip.late
     r.grip.spots.retain { s => now - s.at <= SPEED_SPAN && s.at <= now }
     let spot = GripSpot { at: now, x: r.grip.x, y: r.grip.y }
     r.grip.spots.push(spot)
@@ -368,6 +393,21 @@ priv fn Grip.speed(g: Grip, now: i64) -> (f32, f32) {
     if ms < 5 { return (0.0, 0.0) }
     let k = 1000.0 / ms.to_f32()
     ((b.x - a.x) * k, (b.y - a.y) * k)
+}
+
+/// A sheet takes a downward finger unless a list inside can still scroll up, so the two never fight.
+priv fn Runtime.sheet_clear<S: std.Storable, Msg: std.Clone + std.Storable>(r: Runtime<S, Msg>, w: GripWish, dx: f32, dy: f32) -> bool {
+    if dy <= 0.0 || dx.abs() > dy.abs() { return false }
+    let at = r.view.tree.find_slot(r.grip.slot)
+    while at != NONE {
+        let n = r.view.tree.nodes[at.to_u64()]
+        if n.view == V_SCROLL && !r.view.tree.attr_true(at, K_HORIZONTAL) {
+            for sc in r.view.scrolls { if sc.id == n.id && sc.y > 0.5 { return false } }
+        }
+        if n.id == w.id { break }
+        at = n.parent
+    }
+    true
 }
 
 /// The finger belongs to this view now. A press that it began ends.
@@ -393,6 +433,10 @@ priv fn Runtime.grip_goes<S: std.Storable, Msg: std.Clone + std.Storable>(
 ) {
     if r.grip.mine.wants & M_ASIDE != 0 { r.aside_moves(r.grip.x - r.grip.base_x) }
     if r.grip.mine.wants & M_SORT != 0 { r.sort_moves() }
+    if r.grip.mine.wants & M_SHEET != 0 {
+        let (_, speed_y) = r.grip.speed(r.now - r.grip.late)
+        r.sheet_pull(r.grip.mine.id, r.grip.y - r.grip.base_y, speed_y, r.grip.mine.height)
+    }
     r.grip_says(.Move, draw, on)
 }
 
@@ -404,15 +448,20 @@ priv fn Runtime.grip_says<S: std.Storable, Msg: std.Clone + std.Storable>(
     if w.wants & M_DRAG == 0 { return }
     let at = r.view.tree.find(w.id)
     if at == NONE { return }
-    let (speed_x, speed_y): (f32, f32) = if stage is .Cancel { (0.0, 0.0) } else { r.grip.speed(r.now) }
+    let (speed_x, speed_y): (f32, f32) = if stage is .Cancel { (0.0, 0.0) } else { r.grip.speed(r.now - r.grip.late) }
     // At the beginning nothing has moved yet: the first `Move` follows at once.
-    let x = if stage is .Begin { r.grip.base_x } else { r.grip.x }
-    let y = if stage is .Begin { r.grip.base_y } else { r.grip.y }
+    let rx = if stage is .Begin { r.grip.base_x } else { r.grip.x }
+    let ry = if stage is .Begin { r.grip.base_y } else { r.grip.y }
+    // Coordinates in the view's own turned, scaled space, so what was touched is where the drawing says it is.
+    let (x, y) = w.hit.map(rx, ry)
+    let (bx, by) = w.hit.map(r.grip.base_x, r.grip.base_y)
+    let (px, py) = w.hit.map(rx + speed_x, ry + speed_y)
     let drag = Drag {
-        stage, x: x - w.left, y: y - w.top, dx: x - r.grip.base_x, dy: y - r.grip.base_y
-        speed_x, speed_y, width: w.width, height: w.height
+        stage, x, y, dx: x - bx, dy: y - by
+        speed_x: px - x, speed_y: py - y, width: w.width, height: w.height
     }
     let trail = r.trail(at)
+    r.fast_drag = true
     r.ask_view(Probe { id: w.id, kind: P_DRAG, trail: move trail, drag }, draw, on)
 }
 
@@ -452,6 +501,7 @@ pub fn Runtime.grip_end<S: std.Storable, Msg: std.Clone + std.Storable>(
         r.grip.stage = GRIP_OVER
     } else if r.grip.stage == GRIP_WAITS && id == r.grip.finger {
         r.grip.stage = GRIP_OVER
+        r.tapped(draw, on)
     }
     r.grip.fingers.retain { f => f.id != id }
     if !r.grip.fingers.is_empty() { return }
@@ -460,11 +510,27 @@ pub fn Runtime.grip_end<S: std.Storable, Msg: std.Clone + std.Storable>(
     r.grip = Grip {}
 }
 
+/// The innermost view that wants a tap hears where it was.
+priv fn Runtime.tapped<S: std.Storable, Msg: std.Clone + std.Storable>(
+    mut r: Runtime<S, Msg>, draw: fn(S, mut View<Msg>) -> (), on: fn(mut S, move Msg, mut Cmds<Msg>) -> (),
+) {
+    for i in 0..r.grip.wishes.len() {
+        let w = r.grip.wishes[i]
+        if w.wants & M_TAP == 0 { continue }
+        let at = r.view.tree.find(w.id)
+        if at == NONE { return }
+        let (x, y) = w.hit.map(r.grip.x, r.grip.y)
+        let trail = r.trail(at)
+        r.ask_view(Probe { id: w.id, kind: P_POINT, trail: move trail, x, y }, draw, on)
+        return
+    }
+}
+
 priv fn Runtime.grip_ends<S: std.Storable, Msg: std.Clone + std.Storable>(
     mut r: Runtime<S, Msg>, draw: fn(S, mut View<Msg>) -> (), on: fn(mut S, move Msg, mut Cmds<Msg>) -> (),
 ) {
     let w = r.grip.mine
-    let (speed_x, speed_y) = r.grip.speed(r.now)
+    let (speed_x, speed_y) = r.grip.speed(r.now - r.grip.late)
     if w.wants & M_ASIDE != 0 {
         r.aside_moves(r.grip.x - r.grip.base_x)
         r.aside_ends(speed_x, on)
@@ -473,6 +539,7 @@ priv fn Runtime.grip_ends<S: std.Storable, Msg: std.Clone + std.Storable>(
         r.sort_moves()
         r.sort_ends(true, draw, on)
     }
+    if w.wants & M_SHEET != 0 { r.sheet_release(w.id, w.height, speed_y, draw, on) }
     r.grip_says(.End, draw, on)
     if w.wants & (M_LEFT | M_RIGHT | M_UP | M_FALL) != 0 { r.swiped(w, speed_x, speed_y, draw, on) }
 }
@@ -509,6 +576,7 @@ pub fn Runtime.grip_cancel<S: std.Storable, Msg: std.Clone + std.Storable>(
     if r.grip.stage == GRIP_DRAGS {
         if r.grip.mine.wants & M_ASIDE != 0 { r.aside_ends(0.0, on) }
         if r.grip.mine.wants & M_SORT != 0 { r.sort_ends(false, draw, on) }
+        if r.grip.mine.wants & M_SHEET != 0 { r.sheet_cancel(r.grip.mine.id) }
         r.grip_says(.Cancel, draw, on)
     }
     if r.grip.stage == GRIP_PINCHES { r.pinch_says(.Cancel, draw, on) }
@@ -588,10 +656,13 @@ priv fn Runtime.pinch_says<S: std.Storable, Msg: std.Clone + std.Storable>(
     let w = r.grip.mine
     let at = r.view.tree.find(w.id)
     if at == NONE { return }
+    let (px, py) = w.hit.map(r.grip.x, r.grip.y)
+    let (bx, by) = w.hit.map(r.grip.base_x, r.grip.base_y)
     let pinch = Pinch {
-        stage, scale: r.grip.scale, turn: r.grip.turn, x: r.grip.x - w.left, y: r.grip.y - w.top
-        dx: r.grip.x - r.grip.base_x, dy: r.grip.y - r.grip.base_y, width: w.width, height: w.height
+        stage, scale: r.grip.scale, turn: r.grip.turn, x: px, y: py
+        dx: px - bx, dy: py - by, width: w.width, height: w.height
     }
     let trail = r.trail(at)
+    r.fast_drag = true
     r.ask_view(Probe { id: w.id, kind: P_PINCH, trail: move trail, pinch }, draw, on)
 }

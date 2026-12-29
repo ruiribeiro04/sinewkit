@@ -1,0 +1,239 @@
+/// HTTPS streaming and connectivity on Android. A stream runs on a thread of the net pool, reads at most 8 KB at a time, and posts every
+/// piece to the main thread. The connection is held in a stopper, so cancellation closes it.
+namespace bone
+
+/// A piece of a stream came back, or the stream ended.
+pub const AT_STREAM: u32 = 39
+/// The phone's network changed. The value in `about` is an `Online` code.
+pub const AT_ONLINE: u32 = 38
+/// The app went out of sight.
+pub const AT_AWAY: u32 = 41
+/// On a thread of the pool.
+pub const AT_STREAM_WORK: u32 = 43
+
+pub const STREAM_REDIRECTS: Java = Java { at: 3810, on: c"java/net/HttpURLConnection", name: c"setInstanceFollowRedirects", sig: c"(Z)V" }
+pub const STREAM_NOCACHE: Java = Java { at: 3811, on: c"java/net/URLConnection", name: c"setUseCaches", sig: c"(Z)V" }
+priv const STREAM_HEAD_KEY: Java = Java { at: 3812, on: c"java/net/URLConnection", name: c"getHeaderFieldKey", sig: c"(I)Ljava/lang/String;" }
+priv const STREAM_HEAD_VAL: Java = Java { at: 3813, on: c"java/net/URLConnection", name: c"getHeaderField", sig: c"(I)Ljava/lang/String;" }
+priv const STREAM_DISCONNECT: Java = Java { at: 3814, on: c"java/net/HttpURLConnection", name: c"disconnect", sig: c"()V" }
+priv const STREAM_IN_CLOSE: Java = Java { at: 3815, on: c"java/io/InputStream", name: c"close", sig: c"()V" }
+
+priv const ONLINE_HEAR: Java = Java { at: 3820, on: c"android/net/ConnectivityManager", name: c"registerDefaultNetworkCallback", sig: c"(Landroid/net/ConnectivityManager$$NetworkCallback;Landroid/os/Handler;)V" }
+priv const ONLINE_ACTIVE: Java = Java { at: 3821, on: c"android/net/ConnectivityManager", name: c"getActiveNetwork", sig: c"()Landroid/net/Network;" }
+priv const ONLINE_CAPS: Java = Java { at: 3822, on: c"android/net/ConnectivityManager", name: c"getNetworkCapabilities", sig: c"(Landroid/net/Network;)Landroid/net/NetworkCapabilities;" }
+priv const ONLINE_HAS: Java = Java { at: 3823, on: c"android/net/NetworkCapabilities", name: c"hasCapability", sig: c"(I)Z" }
+
+/// What the stream worker needs: the call's token, the stopper and the request, held as a Java text.
+@repr(C) @derive(Copy)
+pub struct StreamJob { pub token: u64, pub stop: u64, pub args: u64 }
+
+/// One stream on its way, or cancelled and still finishing.
+pub struct StreamRun { pub token: u32, pub stop: u64, pub at: u64, pub gone: bool = false }
+
+pub struct StreamDroid { runs: Vec<StreamRun> = [] }
+
+/// What came from the worker to the main thread. `code`: 0 open, 1 bytes, 2 done, 3 failed, 4 finished.
+@repr(C) @derive(Copy)
+priv struct StreamNote { token: u64, code: u64, status: u64, data: u64, count: u64 }
+
+/// What the stream worker ended with.
+@derive(Copy, Eq)
+priv enum StreamEnd { Done, Failed(NetWhy) }
+
+pub struct OnlineWatch { on: bool = false }
+
+fn stream_job_at(at: u64) -> StreamJob needs { std.Unsafe } { std.ffi.MutPtr.from_raw<StreamJob>(at).read() }
+
+fn stream_note_at(at: u64) -> StreamNote needs { std.Unsafe } { std.ffi.MutPtr.from_raw<StreamNote>(at).read() }
+
+/// Begins a stream for the call with this token. `args` is the request as `Request.to_json` wrote it.
+pub fn DroidHost.stream_begin<S, Msg>(mut h: DroidHost<S, Msg>, token: u32, args: str) needs { Vm, std.Unsafe } {
+    let d = h.d
+    let stop = d.net_stopper()
+    let at = Vm.room(3, 8)
+    std.ffi.MutPtr.from_raw<StreamJob>(at).write(StreamJob { token: token.to_u64(), stop, args: d.hold(d.words(args)) })
+    h.stream.runs.push(StreamRun { token, stop, at })
+    d.net_do(AT_STREAM_WORK, at)
+}
+
+/// The app does not want this stream any more. The worker closes its connection and frees what it held when it comes back.
+pub fn DroidHost.stream_cancel<S, Msg>(mut h: DroidHost<S, Msg>, token: u32) needs { Vm, std.Unsafe } {
+    for i in 0..h.stream.runs.len() {
+        if h.stream.runs[i].token != token || h.stream.runs[i].gone { continue }
+        h.stream.runs[i].gone = true
+        h.d.net_stop(h.stream.runs[i].stop)
+        return
+    }
+}
+
+priv fn Droid.stream_note(d: Droid, token: u32, code: u64, status: u64, data: u64, count: u64) needs { Vm, std.Unsafe } {
+    let note = Vm.room(5, 8)
+    std.ffi.MutPtr.from_raw<StreamNote>(note).write(StreamNote { token: token.to_u64(), code, status, data, count })
+    d.later(AT_STREAM, note, 0)
+}
+
+/// On a thread of the pool. Never touches the app.
+pub fn Droid.stream_work(d: Droid, at: u64) needs { Vm, std.Unsafe } {
+    let j = stream_job_at(at)
+    let token = j.token.to_u32()
+    d.frame()
+    let ask = net_ask(list_words(d.str(j.args)))
+    let end = d.stream_run(j, ask)
+    if end is .Failed(why) {
+        let held = d.hold(d.words(why.word()))
+        d.stream_note(token, 3, 0, held, 0)
+    } else {
+        d.stream_note(token, 2, 0, 0, 0)
+    }
+    d.stream_note(token, 4, 0, at, 0)
+    d.end_frame()
+}
+
+priv fn Droid.stream_run(d: Droid, j: StreamJob, ask: NetAsk) -> StreamEnd needs { Vm, std.Unsafe } {
+    let token = j.token.to_u32()
+    let bad = stream_url_ok(ask.url)
+    if bad != .Nothing { return .Failed(bad) }
+    let token_text = if ask.token.len() > 0 {
+        ask.token.clone()
+    } else if ask.secret.len() > 0 { d.secret_plain(ask.secret) } else { "" }
+    if ask.secret.len() > 0 && ask.token.len() == 0 && token_text.len() == 0 { return .Failed(.Insecure) }
+    let body_text = if ask.body_secret.len() > 0 {
+        let body_token = d.secret_plain(ask.body_secret)
+        if body_token.len() == 0 { return .Failed(.Insecure) }
+        let text = net_secret_body(ask.body, body_token)
+        if ask.body_secret_forget { d.secret_forget(ask.body_secret) }
+        text
+    } else { ask.body.clone() }
+    let (headers, hwhy) = stream_headers(ask.headers, token_text)
+    if hwhy != .Nothing { return .Failed(hwhy) }
+    let fault: u64 = 0
+    let link = d.obj(d.make(NEW_URL, [d.words(ask.url)]), URL_OPEN, [0])
+    if link == 0 { return .Failed(.BadAddress) }
+    if j.stop != 0 && !d.yes(j.stop, NET_STOP_FIRST, [0, link]) { return .Failed(.Broken) }
+    let quiet = (stream_silence(ask) * 1000.0).round()
+    d.run(link, HTTP_WAIT, [ji(STREAM_CONNECT_MS)])
+    d.run(link, HTTP_READ_WAIT, [ji(std.num.max(std.num.min(quiet, 2_147_483_647.0), 1.0).to_i32())])
+    d.run(link, STREAM_REDIRECTS, [0])
+    d.run(link, STREAM_NOCACHE, [1])
+    d.run(link, HTTP_METHOD, [d.words(ask.method)])
+    for h in headers { d.run(link, HTTP_HEADER, [d.words(h.0), d.words(h.1)]) }
+    if ask.has_body {
+        d.run(link, HTTP_OUT, [1])
+        let out = d.attempt(link, HTTP_BODY, JAVA_OBJECT, [0], mut fault)
+        if fault == 0 {
+            let body = std.bytes.of_str(body_text)
+            let _ = d.attempt(out, OUT_WRITE, JAVA_NOTHING, [d.bytes(body.view_of())], mut fault)
+        }
+        if fault == 0 { let _ = d.attempt(out, OUT_CLOSE, JAVA_NOTHING, [0], mut fault) }
+        if fault != 0 { return .Failed(net_why(net_why_fault(d.str(fault)))) }
+    }
+    let status = d.attempt(link, HTTP_STATUS, JAVA_INT, [0], mut fault) & 0xFFFF_FFFF
+    if fault != 0 { return .Failed(net_why(net_why_fault(d.str(fault)))) }
+    let list: Vec<u64> = []
+    for i in 0i32..1000 {
+        let key = d.obj(link, STREAM_HEAD_KEY, [ji(i)])
+        if key == 0 { break }
+        let val = d.obj(link, STREAM_HEAD_VAL, [ji(i)])
+        list.push(d.words(d.str(key)))
+        list.push(d.words(d.str(val)))
+    }
+    let headers_held = d.hold(d.list(c"java/lang/String", list))
+    d.stream_note(token, 0, status, headers_held, list.len())
+    let from = if status >= 400 { d.obj(link, HTTP_ERR, [0]) } else { d.attempt(link, HTTP_IN, JAVA_OBJECT, [0], mut fault) }
+    if fault != 0 { return .Failed(net_why(net_why_fault(d.str(fault)))) }
+    if from == 0 { return .Done }
+    let piece = d.new_bytes(STREAM_MOST)
+    if piece == 0 { return .Failed(.TooLarge) }
+    loop {
+        let n = d.attempt(from, NET_READ, JAVA_INT, [piece], mut fault) & 0xFFFF_FFFF
+        if fault != 0 {
+            d.run(from, STREAM_IN_CLOSE, [0])
+            return .Failed(net_why(net_why_fault(d.str(fault))))
+        }
+        if n == 0 || n > STREAM_MOST { break }
+        let raw = d.read_bytes(piece, n)
+        for part in stream_chunks(raw.view_of(), STREAM_MOST) {
+            let held = d.hold(d.bytes(part.view_of()))
+            d.stream_note(token, 1, 0, held, part.len())
+        }
+    }
+    d.run(from, STREAM_IN_CLOSE, [0])
+    .Done
+}
+
+/// A piece of the stream, or its end, comes to the app.
+pub fn DroidHost.stream_event<S, Msg>(mut h: DroidHost<S, Msg>, mut w: Wire, note: u64) needs { Vm, std.Unsafe } {
+    let d = h.d
+    let n = stream_note_at(note)
+    let token = n.token.to_u32()
+    if n.code == 4 {
+        for i in 0..h.stream.runs.len() {
+            if h.stream.runs[i].token != token || h.stream.runs[i].at != n.data { continue }
+            d.let_go(h.stream.runs[i].stop)
+            h.stream.runs.retain { r => r.at != n.data }
+            break
+        }
+        let j = stream_job_at(n.data)
+        d.let_go(j.args)
+        Vm.give_back(n.data)
+        Vm.give_back(note)
+        return
+    }
+    let alive = false
+    for r in h.stream.runs { if r.token == token && !r.gone { alive = true } }
+    if alive {
+        w.word(EV_STREAM)
+        w.word(token)
+        w.word(n.code.to_u32())
+        if n.code == 0 {
+            w.word(n.status.to_u32())
+            w.word((n.count / 2).to_u32())
+            for i in 0..(n.count / 2) {
+                w.str(d.str(d.item(n.data, i * 2)))
+                w.str(d.str(d.item(n.data, i * 2 + 1)))
+            }
+        } else if n.code == 1 {
+            let bytes = d.read_bytes(n.data, n.count)
+            w.bytes(bytes.view_of())
+        } else if n.code == 3 {
+            w.str(d.str(n.data))
+        }
+    }
+    if n.data != 0 { d.let_go(n.data) }
+    Vm.give_back(note)
+}
+
+// Connectivity.
+
+/// Asks the phone once, and hears every change after that. Unknown until a network says that it reaches the internet.
+pub fn DroidHost.online_begin<S, Msg>(mut h: DroidHost<S, Msg>) needs { Vm, std.Unsafe } {
+    if h.online_watch.on { return }
+    h.online_watch.on = true
+    let d = h.d
+    let manager = d.system("connectivity")
+    if manager == 0 { h.online = .Unknown; return }
+    let callback = d.teller("bone.Net", AT_ONLINE, 0)
+    if callback != 0 { d.run(manager, ONLINE_HEAR, [callback, d.get(D_HANDLER)]) }
+    h.online = d.online_now(manager)
+}
+
+priv fn Droid.online_now(d: Droid, manager: u64) -> Online needs { Vm, std.Unsafe } {
+    let net = d.obj(manager, ONLINE_ACTIVE, [0])
+    if net == 0 { return .No }
+    d.online_caps(d.obj(manager, ONLINE_CAPS, [net]))
+}
+
+priv fn Droid.online_caps(d: Droid, caps: u64) -> Online needs { Vm, std.Unsafe } {
+    if caps == 0 { return .Unknown }
+    let internet = d.yes(caps, ONLINE_HAS, [ji(12)])
+    if !internet { return .No }
+    if d.yes(caps, ONLINE_HAS, [ji(16)]) { .Yes } else { .Unknown }
+}
+
+/// `args` are what `bone.Net` put in: the name of the method first, then what Android gave it.
+pub fn Droid.online_what(d: Droid, args: u64) -> Online needs { Vm, std.Unsafe } {
+    let name = d.told(args)
+    if name == "onLost" || name == "onUnavailable" { return .No }
+    if name == "onCapabilitiesChanged" { return d.online_caps(d.item(args, 2)) }
+    .Unknown
+}

@@ -53,6 +53,52 @@ pub enum TextAlign { Auto, Left, Center, Right }
 @derive(Copy, Eq)
 pub enum Line { None, Under, Through }
 
+/// One colour of a paint and where it lies: 0 is the beginning, 1 the end.
+@derive(Copy, Eq)
+pub struct Stop { pub color: Color = Color { argb: 0 }, pub at: f32 = 0.0 }
+
+@derive(Copy, Eq)
+pub enum PaintKind { None, Linear, Radial, Sweep }
+
+/// A background of up to five colours. `angle` is that of `gradient_angle`. The middle of a round one is given in parts of the view, and its
+/// `radius` in parts of the longer side.
+@derive(Copy, Eq)
+pub struct Paint {
+    pub kind: PaintKind = .None
+    pub angle: f32 = 180.0
+    pub cx: f32 = 0.5
+    pub cy: f32 = 0.5
+    pub radius: f32 = 0.5
+    pub count: u32 = 0
+    pub stops: [Stop; 5] = [Stop {}; 5]
+}
+
+pub fn paint2(kind: PaintKind, angle: f32, a: Color, b: Color) -> Paint {
+    let p = Paint { kind, angle, count: 2 }
+    p.stops[0] = Stop { color: a, at: 0.0 }
+    p.stops[1] = Stop { color: b, at: 1.0 }
+    p
+}
+
+pub fn paint3(kind: PaintKind, angle: f32, a: Color, b: Color, at: f32, c: Color) -> Paint {
+    let p = Paint { kind, angle, count: 3 }
+    p.stops[0] = Stop { color: a, at: 0.0 }
+    p.stops[1] = Stop { color: b, at }
+    p.stops[2] = Stop { color: c, at: 1.0 }
+    p
+}
+
+/// Light on a picture: where its brightest point lies, in parts of the view, how strong it is, and a bright band that crosses the view.
+@derive(Copy, Eq)
+pub struct Light {
+    pub x: f32 = 0.5
+    pub y: f32 = 0.5
+    pub shine: f32 = 0.0
+    pub shade: f32 = 0.0
+    pub gloss: f32 = 0.0
+    pub gloss_at: f32 = 0.5
+}
+
 @derive(Copy, Eq)
 pub enum Font { System, Mono, Serif, Rounded, Condensed, Named(u32) }
 
@@ -114,12 +160,21 @@ pub struct Style {
     pub move_y: f32 = 0.0
     pub scale: f32 = 1.0
     pub rotate: f32 = 0.0
+    /// Degrees out of the page, seen from `camera` points away.
+    pub rotate_x: f32 = 0.0
+    pub rotate_y: f32 = 0.0
+    pub camera: f32 = 1200.0
     pub shadow_y: f32 = 0.0
     pub shadow_blur: f32 = 0.0
     pub shadow_color: Color = Color { argb: 0 }
     pub background: Color = Color { argb: 0 }
     pub gradient_to: Color = Color { argb: 0 }
     pub gradient_angle: f32 = 180.0
+    /// Wins over `gradient_to`.
+    pub paint: Paint = Paint {}
+    /// Blurs the view and all in it, by so many points. Android 12 and later, elsewhere nothing.
+    pub blur: f32 = 0.0
+    pub light: Light = Light {}
     pub border_color: Color = Color { argb: 0 }
     pub color: Color = Color { argb: 0 }
     /// Letters that go from `color` to this one, over the whole text. The angle is that of `gradient_angle`: 180 is down, 90 to the right.

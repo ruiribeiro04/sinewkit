@@ -24,6 +24,8 @@ pub const F_TAB_BAR: u32 = 8192
 pub const F_TAB: u32 = 16384
 pub const F_TAB_ON: u32 = 32768
 pub const F_ASLEEP: u32 = 65536
+/// Swallows touches that no child takes, without being a page or a control.
+pub const F_SWALLOW: u32 = 131072
 pub const F_TOUCHED: u32 = F_PRESS | F_SCROLL | F_FIELD | F_SWITCH | F_SLIDER | F_TELLS
 
 pub struct Attr {
@@ -53,15 +55,24 @@ pub struct Node {
     wants: u32 = 0
 }
 
+/// A named action for a screen reader, and the message it sends.
+pub struct Act {
+    pub node: u32
+    pub label: str
+    pub msg: u32
+}
+
 pub struct Tree {
     nodes: Vec<Node> = []
     attrs: Vec<Attr> = []
+    pub acts: Vec<Act> = []
     text: std.bytes.Bytes
 }
 
 pub fn Tree.clear(mut t: Tree) {
     t.nodes.clear()
     t.attrs.clear()
+    t.acts.clear()
     t.text.clear()
 }
 
@@ -162,8 +173,9 @@ priv fn diff_attrs(mut w: Wire, old: Tree, from: u32, new: Tree, to: u32) -> u32
     let at = new.nodes[to.to_u64()].attrs
     while at != NONE {
         let prev = if from == NONE { NONE } else { old.attr(from, new.attrs[at.to_u64()].key) }
-        let once = prev != NONE && new.nodes[to.to_u64()].flags & F_FIELD != 0 && new.attrs[at.to_u64()].key == K_TEXT
-        if !once && (prev == NONE || !same_attr(old, prev, new, at)) {
+        // A field's text is compared like any other property. The phone skips the write when the field already has it, which keeps the
+        // cursor and composing text while the person types, and still lays the field out again when the text changes.
+        if prev == NONE || !same_attr(old, prev, new, at) {
             n += 1
             write_attr(mut w, new, at)
         }

@@ -1,9 +1,9 @@
 #!/bin/bash
 # On a Mac: builds an app for the simulator (sim) or a real iPhone (phone). There is no Xcode project.
-#   tools/iphone.sh sim examples/rain        makes build/sim/Rain.app
+#   tools/iphone.sh sim examples/hello        makes build/sim/Hello.app
 # The app folder holds the Blood code, an Info.plist, which also has the name, and perhaps a folder `assets`.
 set -eu
-app=$(cd "${2:-$(dirname "$0")/../examples/rain}" && pwd)   # from where you are, so it may be anywhere
+app=$(cd "${2:-$(dirname "$0")/../examples/hello}" && pwd)   # from where you are, so it may be anywhere
 cd "$(dirname "$0")/.."
 kind=${1:-sim}
 name=$(plutil -extract CFBundleExecutable raw "$app/Info.plist")

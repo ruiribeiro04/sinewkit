@@ -35,6 +35,11 @@
 ///         public native void onNewIntent(Intent intent);
 ///     }
 ///
+///     public final class Show extends ContentProvider {        // lends one picture of the app to the page it was shared with
+///         public AssetFileDescriptor openAssetFile(Uri uri, String mode) { return getContext().getAssets().openFd(uri.getPath().substring(1)); }
+///         public String getType(Uri uri) { return "image/webp"; }
+///     }
+///
 /// Callbacks of Android that are abstract classes, such as `Unlock`, need a class each, because a listener made by `Proxy` can only be an
 /// interface. They all look the same (see `teller`): each method puts its name and what it was given into a list and hands that to a `Bone`,
 /// so that Blood hears it like any other listener. In Java:
@@ -70,11 +75,35 @@ fn all(wants: Vec<str>) -> Vec<Class> {
     let list: Vec<Class> = [
         Class {
             name: "Lbone/Bone;", above: "Ljava/lang/Object;", promise: "Ljava/lang/reflect/InvocationHandler;", still: [Field { name: "app", kind: "J" }], own: number()
-            methods: [Method { name: "invoke", gives: "Ljava/lang/Object;", takes: ["Ljava/lang/Object;", "Ljava/lang/reflect/Method;", "[Ljava/lang/Object;"] }]
+            methods: [
+                Method { name: "heard", gives: "Ljava/lang/Object;", takes: ["Ljava/lang/Object;", "Ljava/lang/reflect/Method;", "[Ljava/lang/Object;"] }
+                Method { name: "trapCode", gives: "I" }
+                Method { name: "invoke", gives: "Ljava/lang/Object;", takes: ["Ljava/lang/Object;", "Ljava/lang/reflect/Method;", "[Ljava/lang/Object;"], room: 3, code: """
+                virtual p0 p1 p2 p3 : Lbone/Bone;.heard(Ljava/lang/Object;, Ljava/lang/reflect/Method;, [Ljava/lang/Object;)Ljava/lang/Object; to v0
+                virtual p0 : Lbone/Bone;.trapCode() int to v1
+                is_zero v1 done
+                static v1 : Ljava/lang/String;.valueOf(int)Ljava/lang/String; to v1
+                text v2 trap:
+                virtual v2 v1 : Ljava/lang/String;.concat(Ljava/lang/String;)Ljava/lang/String; to v1
+                text v2 bone
+                static v2 v1 : Landroid/util/Log;.i(Ljava/lang/String;, Ljava/lang/String;) int
+                is_zero v0 nullres
+                return v0
+                label nullres
+                int v2 0
+                static v2 : Ljava/lang/Boolean;.valueOf(boolean)Ljava/lang/Boolean; to v0
+                return v0
+                label done
+                return v0
+                """ }
+            ]
         }
         Class {
             name: "Lbone/Role;", above: "Landroid/view/View$$AccessibilityDelegate;", own: number()
-            methods: [Method { name: "onInitializeAccessibilityNodeInfo", gives: "V", takes: ["Landroid/view/View;", "Landroid/view/accessibility/AccessibilityNodeInfo;"] }]
+            methods: [
+                Method { name: "onInitializeAccessibilityNodeInfo", gives: "V", takes: ["Landroid/view/View;", "Landroid/view/accessibility/AccessibilityNodeInfo;"] }
+                Method { name: "performAccessibilityAction", gives: "Z", takes: ["Landroid/view/View;", "I", "Landroid/os/Bundle;"] }
+            ]
         }
         Class {
             name: "Lbone/Night;", above: "Landroid/app/Service;"
@@ -101,6 +130,13 @@ fn all(wants: Vec<str>) -> Vec<Class> {
             Method { name: "onRequestPermissionsResult", gives: "V", takes: ["I", "[Ljava/lang/String;", "[I"] }
         ]
     })
+    list.push(show_class())
+    list.push(teller("Net", "Landroid/net/ConnectivityManager$$NetworkCallback;", [
+        told("onAvailable", "V", ["Landroid/net/Network;"])
+        told("onCapabilitiesChanged", "V", ["Landroid/net/Network;", "Landroid/net/NetworkCapabilities;"])
+        told("onLost", "V", ["Landroid/net/Network;"])
+        told("onUnavailable", "V", [])
+    ]))
     if place_in(wants, "alarm") {
         list.push(alarm_class())
         list.push(ring_class())
@@ -144,6 +180,34 @@ fn all(wants: Vec<str>) -> Vec<Class> {
     }
     if place_in(wants, "push") { list.push(push_class()) }
     list
+}
+
+/// Android asks it only for addresses that `Droid.share_picture` has lent: it is not exported.
+fn show_class() -> Class {
+    let above = "Landroid/content/ContentProvider;"
+    let facts = "Landroid/content/ContentValues;"
+    let nothing = "int v0 0\nreturn v0"
+    Class {
+        name: "Lbone/Show;", above: above.clone()
+        methods: [
+            begin(above)
+            Method { name: "onCreate", gives: "Z", room: 1, code: "int v0 1\nreturn v0" }
+            Method { name: "query", gives: "Landroid/database/Cursor;", takes: ["Landroid/net/Uri;", "[Ljava/lang/String;", "Ljava/lang/String;", "[Ljava/lang/String;", "Ljava/lang/String;"], room: 1, code: nothing.clone() }
+            Method { name: "getType", gives: "Ljava/lang/String;", takes: ["Landroid/net/Uri;"], room: 1, code: "text v0 image/webp\nreturn v0" }
+            Method { name: "insert", gives: "Landroid/net/Uri;", takes: ["Landroid/net/Uri;", facts.clone()], room: 1, code: nothing.clone() }
+            Method { name: "delete", gives: "I", takes: ["Landroid/net/Uri;", "Ljava/lang/String;", "[Ljava/lang/String;"], room: 1, code: nothing.clone() }
+            Method { name: "update", gives: "I", takes: ["Landroid/net/Uri;", facts.clone(), "Ljava/lang/String;", "[Ljava/lang/String;"], room: 1, code: nothing.clone() }
+            Method { name: "openAssetFile", gives: "Landroid/content/res/AssetFileDescriptor;", takes: ["Landroid/net/Uri;", "Ljava/lang/String;"], room: 3, code: """
+                virtual p0 : Landroid/content/ContentProvider;.getContext() Context to v0
+                virtual v0 : Context.getAssets()Landroid/content/res/AssetManager; to v0
+                virtual p1 : Uri.getPath() String to v1
+                int v2 1
+                virtual v1 v2 : String.substring(int) String to v1
+                virtual v0 v1 : Landroid/content/res/AssetManager;.openFd(String)Landroid/content/res/AssetFileDescriptor; to v0
+                return v0
+                """ }
+        ]
+    }
 }
 
 const EAR: str = "Ljava/lang/reflect/InvocationHandler;"
@@ -226,6 +290,7 @@ fn full(name: str) -> str {
         ("Shaper", "Landroid/media/VolumeShaper;"), ("Shape", "Landroid/media/VolumeShaper$$Configuration;"), ("ShapeBuilder", "Landroid/media/VolumeShaper$$Configuration$$Builder;")
         ("Operation", "Landroid/media/VolumeShaper$$Operation;"), ("Notes", "Lbone/Notes;"), ("Activity", "Landroid/app/Activity;"), ("NativeActivity", "Landroid/app/NativeActivity;"), ("Bundle", "Landroid/os/Bundle;"), ("Map", "Ljava/util/Map;"), ("Set", "Ljava/util/Set;"), ("Iterator", "Ljava/util/Iterator;")
         ("LongText", "Landroid/app/Notification$$BigTextStyle;"), ("NoticeStyle", "Landroid/app/Notification$$Style;"), ("Alarm", "Lbone/Alarm;"), ("Ring", "Lbone/Ring;")
+        ("TouchDelegate", "Landroid/view/TouchDelegate;"), ("MotionEvent", "Landroid/view/MotionEvent;"), ("Rect", "Landroid/graphics/Rect;"), ("View", "Landroid/view/View;")
     ]
     for k in known { if k.0 == name { return k.1.clone() } }
     assert false

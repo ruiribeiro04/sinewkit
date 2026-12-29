@@ -33,10 +33,10 @@ pub fn DroidHost.dress_looks<S, Msg>(mut h: DroidHost<S, Msg>, o: u64, i: u64, s
 
 /// Draws the part of a line in the looks of its pieces.
 pub fn DroidHost.paint_line<S, Msg>(h: DroidHost<S, Msg>, slot: u64, args: u64) needs { Vm, std.Unsafe } {
-    if slot >= h.nodes.len() || slot >= h.parts.len() || h.nodes[slot] == NONE { return }
+    if slot >= h.nodes.len() || slot >= h.parts.len() || h.node_of(slot) == NONE { return }
     let d = h.d
     let k = h.env.scale
-    let i = h.nodes[slot].to_u64()
+    let i = h.node_of(slot).to_u64()
     if i >= h.app.view.tree.nodes.len() { return }
     let s = h.app.view.tree.nodes[i].style
     let canvas = d.item(args, 0)

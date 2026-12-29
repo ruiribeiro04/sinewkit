@@ -3,3 +3,17 @@ build/
 *.a
 __pycache__/
 ota/wasm3/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+
+*.keystore
+*.jks
+*.p12
+.env
+*.apk
+*.mobileprovision

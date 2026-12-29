@@ -1,0 +1,152 @@
+/// HTTPS streaming and what the app knows of the phone's network and of its own place in front or away.
+namespace bone
+
+/// Whether a network that reaches the internet is there. `Unknown` until the phone says so, and while it is still checking.
+@derive(Copy, Eq)
+pub enum Online { Unknown, Yes, No }
+
+pub fn online_code(o: Online) -> u32 {
+    match o {
+        .Unknown => 0
+        .Yes => 1
+        .No => 2
+    }
+}
+
+pub fn online_of(code: u32) -> Online {
+    if code == 1 { .Yes } else if code == 2 { .No } else { .Unknown }
+}
+
+/// One thing that came of `View.stream`, in order. Bytes are the bytes the server sent: a character of UTF-8 may be cut between two of them.
+pub enum StreamEvent {
+    Open { status: u32, headers: Vec<(str, str)> }
+    Bytes(Vec<u8>)
+    Done
+    Failed(NetWhy)
+}
+
+/// The most bytes in one piece. Android reads into a buffer of this size, so no piece is larger.
+pub const STREAM_MOST: u64 = 8192
+/// Milliseconds until the connection must be there.
+pub const STREAM_CONNECT_MS: i32 = 15000
+/// Seconds without a sign from the server when the app says nothing.
+pub const STREAM_SILENCE: f64 = 30.0
+
+/// The probe that carries one event to `View.stream`.
+pub const P_STREAM: u32 = 12
+
+/// Reads an answer in pieces, on a thread of the pool. Each piece comes to `send` as it arrives, also when the stream is long. The task ends
+/// with `Done` or `Failed`, and the connection is closed when `draw` leaves the call out, when the key changes, or with `Cmds.cancel`.
+///
+/// The address must begin with `https://`: this never speaks without TLS. A redirect is not followed. `req.secret` names a secret of the
+/// secret store that goes into `Authorization: Bearer ...`; it is read on the worker thread and never enters the app's state or the log.
+pub fn View.stream<Msg>(mut v: View<Msg>, key: str, req: Request, send: |move StreamEvent| -> Msg) {
+    let args = req.to_json()
+    let sig = std.hash.fnv1a_from(std.hash.fnv1a_from(std.hash.fnv1a("stream"), "open"), args)
+    let i = v.task(key, TASK_STREAM, sig)
+    let id = v.tasks[i].id
+    if v.probe.kind == P_NONE {
+        v.tasks[i].module = "stream".clone()
+        v.tasks[i].method = "open".clone()
+        v.tasks[i].args = args.clone()
+        return
+    }
+    if v.probing(id, P_STREAM) {
+        let event = stream_event_of(v.probe)
+        v.reply = .Some(send(move event))
+    }
+}
+
+pub fn stream_event_of(p: Probe) -> StreamEvent {
+    if p.event == 0 { return .Open { status: p.status, headers: p.headers.clone() } }
+    if p.event == 1 { return .Bytes(p.bytes.clone()) }
+    if p.event == 2 { return .Done }
+    .Failed(net_why(p.text.clone()))
+}
+
+/// The app came back in front.
+pub fn View.on_front<Msg>(mut v: View<Msg>, move msg: Msg) { v.front = v.keep(move msg) }
+
+/// The app went out of sight. What is still being written is finished before this comes.
+pub fn View.on_away<Msg>(mut v: View<Msg>, move msg: Msg) { v.away = v.keep(move msg) }
+
+/// Seconds without a byte from the server.
+pub fn stream_silence(ask: NetAsk) -> f64 {
+    if ask.quiet > 0.0 { return std.num.min(ask.quiet, 86400.0) }
+    if ask.timeout > 0.0 { return std.num.min(ask.timeout, 86400.0) }
+    STREAM_SILENCE
+}
+
+/// Whether a name of a header is one that HTTP takes: letters, digits and a few signs, never a colon or a space.
+pub fn stream_header_name_ok(name: str) -> bool {
+    if name.len() == 0 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' || c == '*' || c == '+' || c == '-' || c == '.' || c == '^' || c == '_' || c == '`' || c == '|' || c == '~'
+        if !ok { return false }
+    }
+    true
+}
+
+/// Whether a value of a header is one that HTTP takes: no line break and no other control character but a tab.
+pub fn stream_header_value_ok(value: str) -> bool {
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == 9 { continue }
+        if c < 32 || c == 127 { return false }
+    }
+    true
+}
+
+fn stream_lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    out.into_str_lossy()
+}
+
+/// The headers to send, with the token of the secret store as `Authorization: Bearer ...`. A header that is not one HTTP takes is
+/// `BadAddress`; `Authorization` and `Proxy-Authorization` are not taken from the app, so a token never lies in its state.
+pub fn stream_headers(headers: Vec<(str, str)>, token: str) -> (Vec<(str, str)>, NetWhy) {
+    let out: Vec<(str, str)> = []
+    for h in headers {
+        if !stream_header_name_ok(h.0) || !stream_header_value_ok(h.1) { return ([], .BadAddress) }
+        let low = stream_lower(h.0)
+        if low == "authorization" || low == "proxy-authorization" { return ([], .Insecure) }
+        out.push((h.0.clone(), h.1.clone()))
+    }
+    if token.len() > 0 {
+        if !stream_header_value_ok(token) { return ([], .Insecure) }
+        out.push(("Authorization", "Bearer $token"))
+    }
+    (move out, .Nothing)
+}
+
+/// Whether an address may be asked: only https, and only with a server. A development build may ask
+/// the emulator's own host through the local network security configuration.
+pub fn stream_url_ok(url: str) -> NetWhy {
+    let host = net_host(url)
+    if host == "" { return .BadAddress }
+    let (secure, rest) = net_scheme(url, "https://", "http://")
+    if rest == 0 { return .BadAddress }
+    if secure { return .Nothing }
+    if DEV_HTTP && (host == "10.0.2.2" || host.starts_with("10.0.2.2:")) { return .Nothing }
+    .Insecure
+}
+
+/// Splits bytes into pieces of at most `most` (or `STREAM_MOST` when 0), in order, without changing any byte.
+pub fn stream_chunks(data: [u8], most: u64) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let size = if most == 0 { STREAM_MOST } else { most }
+    let at: u64 = 0
+    while at < data.len() {
+        let end = std.num.min(at + size, data.len())
+        let part: Vec<u8> = []
+        for i in at..end { part.push(data[i]) }
+        out.push(move part)
+        at = end
+    }
+    out
+}

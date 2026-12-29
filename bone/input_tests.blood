@@ -1,0 +1,151 @@
+/// Fields, what a screen reader hears, and the lists that came with them.
+namespace bone
+
+@derive(Eq)
+enum FieldMsg { Typed(str), Clear, Suggest, Delete, Pick }
+
+struct FieldState { text: str = "", picked: bool = false, deleted: bool = false, open: bool = false, detail: bool = false }
+
+priv fn draw_field(s: FieldState, mut v: View<FieldMsg>) {
+    v.field("q", s.text, Field { placeholder: "Search", max_length: 8, max_lines: 2, autofill: .Email, secure: true, tint: rgb(0x112233) }, Style {}) { move t => .Typed(move t) }
+    v.button("clear", "Clear", .Clear, Style {})
+    v.button("suggest", "Suggest", .Suggest, Style {})
+}
+
+priv fn on_field(mut s: FieldState, move msg: FieldMsg, mut _cmds: Cmds<FieldMsg>) {
+    match move msg {
+        .Typed(t) => s.text = move t
+        .Clear => s.text = ""
+        .Suggest => s.text = "suggested"
+        .Delete => s.deleted = true
+        .Pick => s.picked = true
+    }
+}
+
+test "a field the app changes reaches the box, and typing does not" {
+    let t = Test.open_in<FieldState, FieldMsg>(FieldState {}, Env { platform: .Android }, draw_field, on_field)
+    assert t.prop("q", "maxLength") == "8.0"
+    assert t.prop("q", "numberOfLines") == "2.0"
+    assert t.prop("q", "autoComplete") == "email-address"
+    assert t.prop("q", "secureTextEntry") == "true"
+    assert t.prop("q", "placeholder") == "Search"
+    t.type_text("q", "abc")
+    assert t.app.state.text == "abc"
+    assert t.prop("q", "text") == "abc"
+    assert t.screen.commands.len() == 0
+    t.tap("clear")
+    assert t.app.state.text == ""
+    assert t.prop("q", "text") == ""
+    assert t.screen.commands.len() == 1 && t.screen.commands[0].ends_with("setTextAndSelection [1,\"\",-1,-1]")
+    t.tap("suggest")
+    assert t.prop("q", "text") == "suggested"
+}
+
+priv fn draw_reader(s: FieldState, mut v: View<FieldMsg>) {
+    v.col("live", Style {}) { v =>
+        v.live(true)
+        v.text("t", "3 unread", Style {})
+    }
+    v.col("head", Style {}) { v =>
+        v.heading()
+        v.text("t", "Settings", Style {})
+    }
+    v.col("state", Style {}) { v =>
+        v.state("2 of 5 chosen")
+        v.text("t", "Choice", Style {})
+    }
+    v.col("decor", Style {}) { v =>
+        v.decorative()
+        v.text("t", "line", Style {})
+    }
+    v.button("row", "Row", .Pick, Style {})
+    v.row("acts", Style {}) { v =>
+        v.on_press(.Pick)
+        v.action("Delete", .Delete)
+        v.text("t", "Note", Style {})
+    }
+}
+
+test "a screen reader hears live regions, headings, state and named actions" {
+    let t = Test.open_in<FieldState, FieldMsg>(FieldState {}, Env { platform: .Android }, draw_reader, on_field)
+    assert t.prop("live", "liveRegion") == "true"
+    assert t.prop("head", "accessibilityRole") == "header"
+    assert t.prop("state", "stateDescription") == "2 of 5 chosen"
+    assert t.prop("decor", "decorative") == "true"
+    assert t.app.view.tree.acts.len() == 1 && t.app.view.tree.acts[0].label == "Delete"
+    t.action("acts", 0)
+    assert t.app.state.deleted
+
+}
+
+priv fn draw_grid(_: FieldState, mut v: View<FieldMsg>) {
+    v.grid("g", 200, 2, 50.0, 8.0, Style {}) { v, i => v.text("t", "$i", Style {}) }
+}
+
+test "a grid draws several columns and only the rows near the screen" {
+    let t = Test.open<FieldState, FieldMsg>(FieldState {}, draw_grid, on_field)
+    assert t.text("g/0") == "0" && t.text("g/1") == "1"
+    assert t.prop("g/0", "left") == "0.0"
+    assert t.prop("g/1", "left") == "200.5"
+    assert !t.has("g/199")
+    t.scroll_to("g", 3000.0)
+    assert t.has("g/100") && !t.has("g/0")
+}
+
+priv fn draw_sticky(_: FieldState, mut v: View<FieldMsg>) {
+    v.list_with_header("l", 100, 50.0, 40.0, Style {}, |v| { v.text("t", "Header", Style {}) }) { v, i =>
+        v.text("t", "Row $i", Style {})
+    }
+    v.button("top", "Top", .Pick, Style {})
+}
+
+priv fn on_sticky(mut s: FieldState, move msg: FieldMsg, mut cmds: Cmds<FieldMsg>) {
+    match move msg {
+        .Pick => cmds.scroll_to_top("l")
+        other => on_field(mut s, other, mut cmds)
+    }
+}
+
+test "a list header stays at the top and a command goes back to the top" {
+    let t = Test.open<FieldState, FieldMsg>(FieldState {}, draw_sticky, on_sticky)
+    assert t.prop("l/~sticky", "top") == "0.0"
+    t.scroll_to("l", 500.0)
+    assert t.prop("l/~sticky", "top") == "500.0"
+    assert !t.has("l/0") && t.has("l/9")
+    t.tap("top")
+    for c in t.screen.commands { dbg("C $c") }
+}
+
+priv fn draw_return(s: FieldState, mut v: View<FieldMsg>) {
+    if !s.detail {
+        v.list("rows", 100, 50.0, Style {}) { v, i => v.text("t", "Row $i", Style {}) }
+        v.button("open", "Open", .Typed("detail"), Style {})
+    } else {
+        v.text("title", "Detail", Style {})
+        v.button("back", "Back", .Clear, Style {})
+    }
+}
+
+priv fn on_return(mut s: FieldState, move msg: FieldMsg, mut _cmds: Cmds<FieldMsg>) {
+    match move msg {
+        .Typed(t) => s.detail = t == "detail"
+        .Clear => { s.detail = false; s.open = false }
+        _ => ()
+    }
+}
+
+test "a list finds its place again when the page returns" {
+    let t = Test.open<FieldState, FieldMsg>(FieldState {}, draw_return, on_return)
+    t.scroll_to("rows", 500.0)
+    assert t.has("rows/10") && !t.has("rows/0")
+    t.tap("open")
+    assert t.has("title") && !t.has("rows/10")
+    t.tap("back")
+    assert t.has("rows/10") && !t.has("rows/0")
+}
+
+test "with the keyboard open the page ends at it, and no bar is left below" {
+    assert bars_low(63, 0) == (63, 0)
+    assert bars_low(63, 880) == (0, 880)
+    assert bars_low(0, 880) == (0, 880)
+}

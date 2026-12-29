@@ -1,0 +1,75 @@
+/// More lists: a grid of columns, a list with a header that stays at the top, and going back to the top.
+namespace bone
+
+/// A list of cells in `columns` columns. `row_height` is the height of a row and `gap` the space between columns and rows.
+pub fn View.grid<Msg>(mut v: View<Msg>, key: str, count: u64, columns: u64, row_height: f32, gap: f32, s: Style, body: |mut View<Msg>, u64| -> ()) {
+    let cols = if columns == 0 { 1 } else { columns }
+    let id = v.id(key)
+    let s = v.above_home(v.rtl_here(s))
+    let i = v.open_scroll(key, s, ScrollOptions {}, false)
+    v.tree.nodes[i.to_u64()].flags |= F_LIST
+    defer v.close()
+    let (left, top, right, bottom) = s.insides()
+    let pitch = row_height + gap
+    let rows = if count == 0 { 0 } else { (count + cols - 1) / cols }
+    let last_gap = if rows > 0 { gap } else { 0.0 }
+    let content = top + rows.to_f32() * pitch - last_gap + bottom
+    let _ = v.open_content(Style { height: content }, false)
+    let inside = v.tree.nodes.len() - 1
+    v.tree.nodes[inside].style.height = content
+    defer v.close()
+    let (first, last) = v.window_lead(id, rows, pitch, top)
+    let avail = v.env.width - left - right
+    let cell = (avail - gap * (cols - 1).to_f32()) / cols.to_f32()
+    for r in first..last {
+        for c in 0u64..cols {
+            let at = r * cols + c
+            if at >= count { break }
+            let x = left + c.to_f32() * (cell + gap)
+            let y = top + r.to_f32() * pitch
+            let _ = v.begin("$at", V_VIEW, Style { position: .Absolute, left: x, top: y, width: cell, height: row_height })
+            if !v.skips() { body(mut v, at) }
+            v.close()
+        }
+    }
+}
+
+/// A list with a header that stays at the top while the rows scroll under it. `header` is its height.
+pub fn View.list_with_header<Msg>(mut v: View<Msg>, key: str, count: u64, row: f32, header: f32, s: Style, head: |mut View<Msg>| -> (), body: |mut View<Msg>, u64| -> ()) {
+    let id = v.id(key)
+    let s = v.above_home(v.rtl_here(s))
+    let i = v.open_scroll(key, s, ScrollOptions {}, false)
+    v.tree.nodes[i.to_u64()].flags |= F_LIST
+    defer v.close()
+    let (left, top, right, bottom) = s.insides()
+    let content = top + header + count.to_f32() * row + bottom
+    let _ = v.open_content(Style { height: content }, false)
+    let inside = v.tree.nodes.len() - 1
+    v.tree.nodes[inside].style.height = content
+    defer v.close()
+    let (first, last) = v.window_lead(id, count, row, top + header)
+    let at: u64 = 0
+    let y: f32 = 0.0
+    for k in 0..v.scrolls.len() {
+        if v.scrolls[k].id == id {
+            v.scrolls[k].sticky = true
+            at = k
+            y = v.scrolls[k].y
+        }
+    }
+    let _ = at
+    // The header stays at the top of the part that shows, also over the rows that have scrolled under it.
+    let head_top = std.num.max(0.0, y)
+    let h = v.begin("~sticky", V_VIEW, Style { position: .Absolute, left, right, top: head_top, height: header })
+    if !v.skips() { head(mut v) }
+    v.close()
+    let _ = h
+    for r in first..last {
+        let _ = v.begin("$r", V_VIEW, Style { position: .Absolute, left, right, top: top + header + r.to_f32() * row, height: row })
+        if !v.skips() { body(mut v, r) }
+        v.close()
+    }
+}
+
+/// Back to the top of a list at once.
+pub fn Cmds.scroll_to_top<Msg>(mut c: Cmds<Msg>, path: str) { c.scroll_to(path, 0.0) }

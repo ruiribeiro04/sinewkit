@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds an app for Android: tools/android.sh examples/rain
+# Builds an app for Android: tools/android.sh examples/hello
 # An app that uses `cmds.alarm_set` says so in its Info.plist: <key>BoneAlarm</key><true/>. Only then does it get the permissions, the
 # classes and the sound of the alarm.
 # An app that uses `cmds.notify` says <key>BoneNotify</key><true/> in the same way.
@@ -8,7 +8,7 @@
 # emulators, which then need not translate. It needs a Blood that has the target android-x64, and 0.0.23 has not.
 # Needs the Android SDK and NDK (ANDROID_HOME, ANDROID_NDK_HOME), Java for the signing tool, and Blood. The result is build/android/NAME.apk.
 set -euo pipefail
-app=$(cd "${1:-$(dirname "$0")/../examples/rain}" && pwd)   # from where you are, so it may be anywhere
+app=$(cd "${1:-$(dirname "$0")/../examples/hello}" && pwd)   # from where you are, so it may be anywhere
 cd "$(dirname "$0")/.."
 short=$(basename "$app")
 name="$(echo "${short:0:1}" | tr a-z A-Z)${short:1}"

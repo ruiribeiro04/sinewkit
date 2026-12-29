@@ -189,9 +189,9 @@ priv fn diff_paint(mut w: Wire, mut n: u32, a: Style, b: Style, p: Platform) {
     let edges = a.border_width != b.border_width || a.border_top != b.border_top || a.border_right != b.border_right || a.border_bottom != b.border_bottom || a.border_left != b.border_left
     let again = p is .Android && edges && b.border_color.argb != 0
     put_color(mut w, mut n, K_BORDER_COLOR, if again { CLEAR } else { a.border_color }, b.border_color)
-    if a.move_x != b.move_x || a.move_y != b.move_y || a.scale != b.scale || a.rotate != b.rotate {
+    if a.move_x != b.move_x || a.move_y != b.move_y || a.scale != b.scale || a.rotate != b.rotate || a.rotate_x != b.rotate_x || a.rotate_y != b.rotate_y || a.camera != b.camera {
         n += 1
-        if b.move_x == 0.0 && b.move_y == 0.0 && b.scale == 1.0 && b.rotate == 0.0 {
+        if b.move_x == 0.0 && b.move_y == 0.0 && b.scale == 1.0 && b.rotate == 0.0 && b.rotate_x == 0.0 && b.rotate_y == 0.0 && b.camera == 1200.0 {
             w.prop_null(K_TRANSFORM)
         } else {
             w.word(K_TRANSFORM | (T_TRANSFORM << 16))
@@ -199,6 +199,9 @@ priv fn diff_paint(mut w: Wire, mut n: u32, a: Style, b: Style, p: Platform) {
             w.num(b.move_y)
             w.num(b.scale)
             w.num(b.rotate)
+            w.num(b.rotate_x)
+            w.num(b.rotate_y)
+            w.num(b.camera)
         }
     }
     if a.shadow_color != b.shadow_color || a.shadow_y != b.shadow_y || a.shadow_blur != b.shadow_blur {
@@ -212,17 +215,40 @@ priv fn diff_paint(mut w: Wire, mut n: u32, a: Style, b: Style, p: Platform) {
             w.word(b.shadow_color.argb)
         }
     }
-    let had = a.gradient_to.argb != 0
-    let has = b.gradient_to.argb != 0
-    if had != has || (has && (a.gradient_to != b.gradient_to || a.background != b.background || a.gradient_angle != b.gradient_angle)) {
+    put(mut w, mut n, K_BLUR_EFFECT, a.blur, b.blur)
+    let was = a.box_paint()
+    let now = b.box_paint()
+    if was != now {
         n += 1
-        if !has {
+        if now.kind is .None {
             w.prop_null(K_EXPERIMENTAL_BACKGROUND_IMAGE)
         } else {
             w.word(K_EXPERIMENTAL_BACKGROUND_IMAGE | (T_GRADIENT << 16))
-            w.word(b.background.argb)
-            w.word(b.gradient_to.argb)
-            w.num(b.gradient_angle)
+            w.word(paint_kind_word(now.kind))
+            w.num(now.angle)
+            w.num(now.cx)
+            w.num(now.cy)
+            w.num(now.radius)
+            w.word(now.count)
+            for i in 0u64..5u64 {
+                let stop = now.stops[i]
+                w.word(stop.color.argb)
+                w.num(stop.at)
+            }
+        }
+    }
+    if a.light != b.light {
+        n += 1
+        if b.light.shine == 0.0 && b.light.shade == 0.0 && b.light.gloss == 0.0 {
+            w.prop_null(K_LIGHT)
+        } else {
+            w.word(K_LIGHT | (T_GRADIENT << 16))
+            w.num(b.light.x)
+            w.num(b.light.y)
+            w.num(b.light.shine)
+            w.num(b.light.shade)
+            w.num(b.light.gloss)
+            w.num(b.light.gloss_at)
         }
     }
 }

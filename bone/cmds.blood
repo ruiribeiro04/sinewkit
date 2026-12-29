@@ -30,6 +30,9 @@ pub fn Cmds.time<Msg>(c: Cmds<Msg>) -> i64 { c.now }
 
 pub fn Cmds.clock<Msg>(c: Cmds<Msg>) -> Clock { Clock.at(c.now, c.offset) }
 
+/// Minutes that the clock of the phone is ahead of UTC.
+pub fn Cmds.clock_offset<Msg>(c: Cmds<Msg>) -> i32 { c.offset.to_i32() }
+
 pub fn Cmds.send<Msg>(mut c: Cmds<Msg>, move msg: Msg) { c.list.push(.Send { msg: move msg }) }
 
 pub fn Cmds.after<Msg>(mut c: Cmds<Msg>, ms: f32, move msg: Msg) { c.list.push(.After { ms, msg: move msg }) }
@@ -162,6 +165,12 @@ pub fn Cmds.open_url<Msg>(mut c: Cmds<Msg>, url: str) {
 pub fn Cmds.share<Msg>(mut c: Cmds<Msg>, text: str) {
     let args = quoted(text)
     c.call("share", "text", "[$args]")
+}
+
+/// Offers a picture of the app, an `asset:` link, to other apps, with a title for the page that asks where to. Android only so far.
+pub fn Cmds.share_picture<Msg>(mut c: Cmds<Msg>, link: str, title: str) {
+    let args = "[${quoted(link)},${quoted(title)}]"
+    c.call("share", "picture", args)
 }
 
 pub fn Cmds.copy_text<Msg>(mut c: Cmds<Msg>, text: str) {

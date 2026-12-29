@@ -1,0 +1,183 @@
+/// Every call into Java has to use the JNI entry that matches the return type in its descriptor. CheckJNI aborts the app on a mismatch.
+namespace bone
+
+priv fn calls_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+priv fn calls_at(text: str, at: u64, mark: str) -> bool {
+    if at + mark.len() > text.len() { return false }
+    for i in 0..mark.len() { if text.byte(at + i) != mark.byte(i) { return false } }
+    true
+}
+
+priv fn calls_find(text: str, from: u64, mark: str) -> u64 {
+    let at = from
+    while at + mark.len() <= text.len() {
+        if calls_at(text, at, mark) { return at }
+        at += 1
+    }
+    NONE.to_u64()
+}
+
+priv fn calls_trim(s: str) -> str {
+    let a: u64 = 0
+    let b = s.len()
+    while a < b && (s.byte(a) == ' ' || s.byte(a) == '\t' || s.byte(a) == '\n' || s.byte(a) == '\r') { a += 1 }
+    while b > a && (s.byte(b - 1) == ' ' || s.byte(b - 1) == '\t' || s.byte(b - 1) == '\n' || s.byte(b - 1) == '\r') { b -= 1 }
+    s[a..b].clone()
+}
+
+/// The arguments split on every comma at the top level, not only the first.
+priv fn calls_split(text: str, open: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let start = open + 1
+    let at = start
+    let paren: i32 = 1
+    let bracket: i32 = 0
+    let brace: i32 = 0
+    let quote = false
+    let esc = false
+    while at < text.len() {
+        let c = text.byte(at)
+        if quote {
+            if esc { esc = false } else if c == '\\' { esc = true } else if c == '"' { quote = false }
+        } else if c == '"' {
+            quote = true
+        } else if c == '(' {
+            paren += 1
+        } else if c == ')' {
+            paren -= 1
+            if paren == 0 {
+                out.push(calls_trim(text[start..at].clone()))
+                return out
+            }
+        } else if c == '[' {
+            bracket += 1
+        } else if c == ']' {
+            bracket -= 1
+        } else if c == '{' {
+            brace += 1
+        } else if c == '}' {
+            brace -= 1
+        } else if c == ',' && paren == 1 && bracket == 0 && brace == 0 {
+            out.push(calls_trim(text[start..at].clone()))
+            start = at + 1
+        }
+        at += 1
+    }
+    out
+}
+
+priv fn calls_return(sig: str) -> u8 {
+    let i = sig.len()
+    while i > 0 {
+        if sig.byte(i - 1) == ')' { return if i < sig.len() { sig.byte(i) } else { 'V' } }
+        i -= 1
+    }
+    sig.byte(sig.len() - 1)
+}
+
+priv fn calls_lookup(names: Vec<str>, rets: Vec<u8>, name: str) -> u8 {
+    for i in 0..names.len() {
+        if names[i] == name { return rets[i] }
+    }
+    0
+}
+
+priv fn calls_is_name(s: str) -> bool {
+    if s.len() == 0 { return false }
+    let c = s.byte(0)
+    if !(c >= 'A' && c <= 'Z') { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !calls_word(b) { return false }
+    }
+    true
+}
+
+priv fn calls_ok(helper: str, ret: u8, gives: str) -> bool {
+    if helper == "run" || helper == "still_run" || helper == "run_above" || helper == "make" { return ret == 'V' }
+    if helper == "obj" || helper == "obj_quiet" || helper == "still" { return ret == 'L' || ret == '[' }
+    if helper == "int" || helper == "still_int" { return ret == 'I' }
+    if helper == "sign" { return ret == 'C' }
+    if helper == "yes" || helper == "still_yes" { return ret == 'Z' }
+    if helper == "float" { return ret == 'F' }
+    if helper == "long" || helper == "still_long" { return ret == 'J' }
+    if helper == "attempt" {
+        if gives == "JAVA_NOTHING" { return ret == 'V' }
+        if gives == "JAVA_OBJECT" { return ret == 'L' || ret == '[' }
+        if gives == "JAVA_INT" { return ret == 'I' }
+    }
+    false
+}
+
+priv fn calls_where(helper: str) -> i32 {
+    if helper == "run" || helper == "obj" || helper == "obj_quiet" || helper == "int" || helper == "sign" || helper == "yes" || helper == "float" || helper == "long" || helper == "run_above" || helper == "attempt" { 1 }
+    else { 0 }
+}
+
+test "every Java descriptor is called with the JNI entry for its return type" {
+    provide { std.sys.Host } {
+        let names: Vec<str> = []
+        let rets: Vec<u8> = []
+        let files = std.sys.Fs.list("bone")?
+        for file in files {
+            let name = file.name
+            if !name.ends_with(".blood") { continue }
+            let text = std.sys.Fs.read_text("bone/$name")?
+            let at: u64 = 0
+            while at < text.len() {
+                if calls_at(text, at, ": Java = Java {") {
+                    let from = at
+                    let back = at
+                    while back > 0 && calls_word(text.byte(back - 1)) { back -= 1 }
+                    let desc = text[back..from].clone()
+                    let sig_at = calls_find(text, at, "sig: c\"")
+                    if sig_at != NONE.to_u64() && desc.len() > 0 {
+                        let s = sig_at + 7
+                        let e = s
+                        while e < text.len() && text.byte(e) != '"' { e += 1 }
+                        if e > s {
+                            let sig = text[s..e].clone()
+                            let ret = calls_return(sig)
+                            names.push(desc)
+                            rets.push(ret)
+                        }
+                    }
+                }
+                at += 1
+            }
+        }
+        assert names.len() > 500
+        let helpers = ["run", "still_run", "run_above", "obj", "obj_quiet", "still", "int", "still_int", "sign", "yes", "still_yes", "float", "long", "still_long", "make", "attempt"]
+        let checked: u64 = 0
+        for file in files {
+            let name = file.name
+            if !name.ends_with(".blood") || name.ends_with("_tests.blood") { continue }
+            let text = std.sys.Fs.read_text("bone/$name")?
+            for helper in helpers {
+                let mark = "d.$helper("
+                let from: u64 = 0
+                loop {
+                    let at = calls_find(text, from, mark)
+                    if at == NONE.to_u64() { break }
+                    from = at + mark.len()
+                    // A definition like `Droid.run(` has a letter before the `d`, and `h.d.run` is a real call.
+                    if at > 0 && calls_word(text.byte(at - 1)) { continue }
+                    let args = calls_split(text, at + mark.len() - 1)
+                    let m = calls_where(helper)
+                    if args.len().to_i32() <= m { continue }
+                    let token = args[m.to_u64()].clone()
+                    if !calls_is_name(token) { continue }
+                    let ret = calls_lookup(names, rets, token)
+                    if ret == 0 { continue }
+                    let gives = if helper == "attempt" && args.len() > 2 { args[2].clone() } else { "" }
+                    assert calls_ok(helper, ret, gives)
+                    checked += 1
+                }
+            }
+        }
+        assert checked > 500
+    }
+}

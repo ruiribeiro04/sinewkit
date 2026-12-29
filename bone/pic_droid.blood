@@ -1,10 +1,13 @@
-/// Pictures from the internet on Android: what `pic.blood` decides is done here. `pic_from_disk`, `pic_from_net` and `pic_sweeps` run on
+/// Pictures on Android: what `pic.blood` decides is done here. `pic_from_disk`, `pic_from_net`, `pic_work` and `pic_sweeps` run on
 /// threads of their own and touch nothing of the app, everything else runs on the main thread.
 namespace bone
 
 /// Android needs memory, and a thread looks for old files.
 pub const AT_PIC_TIGHT: u32 = 2100
 pub const AT_PIC_SWEEP: u32 = 2190
+/// On the pool: decodes an asset or a file of the app, and reads the size of a picked picture.
+pub const AT_PIC_WORK: u32 = 2191
+pub const AT_PIC_SIZE: u32 = 2192
 
 priv const PIC_CLASS: std.ffi.CStr = c"android/graphics/BitmapFactory$$Options"
 priv const PIC_OPTIONS: Java = Java { at: 2100, on: c"android/graphics/BitmapFactory$$Options", name: c"<init>", sig: c"()V" }
@@ -29,35 +32,140 @@ priv const PIC_READ: Java = Java { at: 2123, on: c"java/nio/file/Files", name: c
 priv const PIC_WRITE: Java = Java { at: 2124, on: c"java/nio/file/Files", name: c"write", sig: c"(Ljava/nio/file/Path;[B[Ljava/nio/file/OpenOption;)Ljava/nio/file/Path;" }
 priv const PIC_APP: Java = Java { at: 2125, on: c"android/content/Context", name: c"getApplicationContext", sig: c"()Landroid/content/Context;" }
 priv const PIC_HEAR: Java = Java { at: 2126, on: c"android/content/Context", name: c"registerComponentCallbacks", sig: c"(Landroid/content/ComponentCallbacks;)V" }
+// Assets and files of the app. All in the pictures range 3000-3199.
+priv const ART_DECODE_STREAM: Java = Java { at: 3000, on: c"android/graphics/BitmapFactory", name: c"decodeStream", sig: c"(Ljava/io/InputStream;Landroid/graphics/Rect;Landroid/graphics/BitmapFactory$$Options;)Landroid/graphics/Bitmap;" }
+priv const ART_CLOSE: Java = Java { at: 3001, on: c"java/io/InputStream", name: c"close", sig: c"()V" }
+priv const ART_ANIMATE: Java = Java { at: 3002, on: c"android/view/View", name: c"animate", sig: c"()Landroid/view/ViewPropertyAnimator;" }
+priv const ART_CANCEL: Java = Java { at: 3003, on: c"android/view/ViewPropertyAnimator", name: c"cancel", sig: c"()V" }
+priv const ART_ANIM_ALPHA: Java = Java { at: 3004, on: c"android/view/ViewPropertyAnimator", name: c"alpha", sig: c"(F)Landroid/view/ViewPropertyAnimator;" }
+priv const ART_ANIM_MS: Java = Java { at: 3005, on: c"android/view/ViewPropertyAnimator", name: c"setDuration", sig: c"(J)Landroid/view/ViewPropertyAnimator;" }
+priv const ART_ANIM_START: Java = Java { at: 3006, on: c"android/view/ViewPropertyAnimator", name: c"start", sig: c"()V" }
+priv const ART_GET_DRAWABLE: Java = Java { at: 3007, on: c"android/widget/ImageView", name: c"getDrawable", sig: c"()Landroid/graphics/drawable/Drawable;" }
+priv const ART_FILTER: Java = Java { at: 3008, on: c"android/graphics/drawable/BitmapDrawable", name: c"setFilterBitmap", sig: c"(Z)V" }
+priv const ART_MIP: Java = Java { at: 3009, on: c"android/graphics/Bitmap", name: c"setHasMipMap", sig: c"(Z)V" }
+priv const ART_DECODER_SOURCE: Java = Java { at: 3010, on: c"android/graphics/ImageDecoder", name: c"createSource", sig: c"(Ljava/io/File;)Landroid/graphics/ImageDecoder$$Source;" }
+priv const ART_DECODER_DECODE: Java = Java { at: 3011, on: c"android/graphics/ImageDecoder", name: c"decodeBitmap", sig: c"(Landroid/graphics/ImageDecoder$$Source;Landroid/graphics/ImageDecoder$$OnHeaderDecodedListener;)Landroid/graphics/Bitmap;" }
+priv const ART_INFO_SIZE: Java = Java { at: 3012, on: c"android/graphics/ImageDecoder$$ImageInfo", name: c"getSize", sig: c"()Landroid/util/Size;" }
+priv const ART_SIZE_W: Java = Java { at: 3013, on: c"android/util/Size", name: c"getWidth", sig: c"()I" }
+priv const ART_SIZE_H: Java = Java { at: 3014, on: c"android/util/Size", name: c"getHeight", sig: c"()I" }
+priv const ART_TARGET_SIZE: Java = Java { at: 3015, on: c"android/graphics/ImageDecoder", name: c"setTargetSize", sig: c"(Landroid/graphics/ImageDecoder;II)V" }
+priv const ART_ALLOCATOR: Java = Java { at: 3016, on: c"android/graphics/ImageDecoder", name: c"setAllocator", sig: c"(Landroid/graphics/ImageDecoder;I)V" }
+priv const ART_POOL: Java = Java { at: 3017, on: c"java/util/concurrent/Executors", name: c"newFixedThreadPool", sig: c"(I)Ljava/util/concurrent/ExecutorService;" }
 
 priv fn Droid.pic_now(d: Droid) -> u64 needs { Vm, std.Unsafe } { d.still_long(CLOCK, [0]) / 1000 }
 
 /// After each layout, for every picture: now its size is known, or another one.
 pub fn DroidHost.pic_fit<S, Msg>(mut h: DroidHost<S, Msg>, i: u64, slot: u64, f: Frame) needs { Vm, std.Unsafe } {
-    let box = pic_box(f.w, f.h, h.env.scale, h.app.view.tree.nodes[i].style.scale, h.app.view.tree.attr_bits(i.to_u32(), K_RESIZE_MODE))
+    let style = h.app.view.tree.nodes[i].style
+    let box = pic_box(f.w, f.h, h.env.scale, style.scale, h.app.view.tree.attr_bits(i.to_u32(), K_RESIZE_MODE))
+    // A picture that turns or shrinks needs mipmaps, or its lines shimmer.
+    box.mip = style.rotate != 0.0 || style.rotate_x != 0.0 || style.rotate_y != 0.0 || style.scale < 1.0
     let serial = h.parts[slot].serial
     if !h.pic.pics.sees(slot, serial, box) { return }
     let now = h.d.pic_now()
     let what = h.pic.pics.fit(slot, serial, box, now)
-    h.pic_do(what)
+    h.pic_do(what, false)
 }
 
-priv fn DroidHost.pic_do<S, Msg>(mut h: DroidHost<S, Msg>, what: PicDo) needs { Vm, std.Unsafe } {
+/// Puts a picture on its view, with smooth filtering. A picture that came late fades in, unless motion is reduced.
+priv fn DroidHost.pic_show<S, Msg>(mut h: DroidHost<S, Msg>, slot: u64, serial: u64, picture: u64, fade: bool) needs { Vm, std.Unsafe } {
+    if slot >= h.parts.len() || h.parts[slot].serial != serial || h.parts[slot].obj == 0 { return }
     let d = h.d
-    for s in what.set { if s.slot < h.parts.len() && h.parts[s.slot].serial == s.serial { d.run(h.parts[s.slot].obj, SET_BITMAP, [s.picture]) } }
+    let o = h.parts[slot].obj
+    let at = if slot < h.nodes.len() { h.nodes[slot] } else { NONE }
+    let target = if at != NONE {
+        let opacity = h.app.view.tree.nodes[at].style.opacity
+        if opacity == UNSET { 1.0 } else { opacity }
+    } else { 1.0 }
+    if picture == 0 {
+        d.run(o, SET_BITMAP, [0])
+        d.run(o, SET_ALPHA, [jf(target)])
+        return
+    }
+    d.run(o, SET_BITMAP, [picture])
+    let drawable = d.obj(o, ART_GET_DRAWABLE, [0])
+    if drawable != 0 { d.run(drawable, ART_FILTER, [jb(true)]) }
+    if at != NONE {
+        let st = h.app.view.tree.nodes[at].style
+        if st.rotate != 0.0 || st.rotate_x != 0.0 || st.rotate_y != 0.0 || st.scale < 1.0 { d.run(picture, ART_MIP, [jb(true)]) }
+    }
+    if fade && !h.env.reduce_motion {
+        let to = d.obj(o, ART_ANIMATE, [0])
+        if to != 0 {
+            d.run(to, ART_CANCEL, [0])
+            d.run(o, SET_ALPHA, [jf(0.0)])
+            let _ = d.obj(to, ART_ANIM_ALPHA, [jf(target)])
+            let _ = d.obj(to, ART_ANIM_MS, [0x78])
+            d.run(to, ART_ANIM_START, [0])
+        } else {
+            d.run(o, SET_ALPHA, [jf(target)])
+        }
+    } else {
+        d.run(o, SET_ALPHA, [jf(target)])
+    }
+}
+
+priv fn DroidHost.pic_do<S, Msg>(mut h: DroidHost<S, Msg>, what: PicDo, fade: bool) needs { Vm, std.Unsafe } {
+    let d = h.d
+    for s in what.set { h.pic_show(s.slot, s.serial, s.picture, fade) }
     // The views hold what they show themselves.
     for one in what.free { d.let_go(one) }
-    if what.load == 0 { return }
+    if what.load == 0 && what.more.is_empty() { return }
     if h.pic.home.len() == 0 {
         // The first picture of this process.
         h.pic.home = "${d.str(d.obj(d.get(D_ACTIVITY), PIC_HOME, [0]))}/bone_pictures"
         d.run(d.obj(d.get(D_ACTIVITY), PIC_APP, [0]), PIC_HEAR, [d.listener(c"android/content/ComponentCallbacks2", AT_PIC_TIGHT, 0)])
+        // One decoder keeps the frames of a fling smooth while pictures fill in.
+        h.pic.pool = d.hold(d.still(ART_POOL, [ji(1)]))
     }
-    let (address, box) = h.pic.pics.order(what.load)
-    let path = d.hold(d.words("${h.pic.home}/${pic_file(address)}"))
-    let at = Vm.room(11, 8)
-    std.ffi.MutPtr.from_raw<PicOrder>(at).write(PicOrder { id: what.load, w: box.w.to_u64(), h: box.h.to_u64(), fit: box.fit.to_u64(), path })
+    if what.load != 0 { h.pic_start(what.load) }
+    for id in what.more { h.pic_start(id) }
+}
+
+/// Begins the load of one order: an asset or a file of the app goes straight to the pool, a link through the disk and internet.
+priv fn DroidHost.pic_start<S, Msg>(mut h: DroidHost<S, Msg>, id: u64) needs { Vm, std.Unsafe } {
+    let d = h.d
+    let (address, box) = h.pic.pics.order(id)
+    let kind = pic_kind(address)
+    let path_text = if kind == 1 {
+        address[6..address.len()].clone()
+    } else if kind == 2 {
+        d.pick_path(address)
+    } else {
+        "${h.pic.home}/${pic_file(address)}"
+    }
+    let path = d.hold(d.words(path_text))
+    let at = Vm.room(13, 8)
+    std.ffi.MutPtr.from_raw<PicOrder>(at).write(PicOrder { id, w: box.w.to_u64(), h: box.h.to_u64(), fit: box.fit.to_u64(), path, source: kind, mip: if box.mip { 1 } else { 0 } })
+    if kind != 0 {
+        let job = Vm.room(7, 8)
+        std.ffi.MutPtr.from_raw<Job>(job).write(Job { token: 0, slot: at, serial: PIC_LOAD, words: 0, count: 0, status: 0, result: 0 })
+        if h.pic.pool != 0 { d.net_do_on(h.pic.pool, AT_PIC_WORK, job) } else { d.net_do(AT_PIC_WORK, job) }
+        return
+    }
     h.begin_job(0, at, PIC_LOAD, [address])
+}
+
+/// Warm the few pictures that the next screen needs. `args` is a JSON list of addresses or asset names.
+pub fn DroidHost.pic_call<S, Msg>(mut h: DroidHost<S, Msg>, method: str, args: str) -> Did needs { Vm, std.Unsafe } {
+    if method == "warm" {
+        if HAS_PIC {
+            let names = list_words(args)
+            let fixed: Vec<str> = []
+            for n in names {
+                if n.starts_with("asset:") || n.starts_with("file:") || n.starts_with("http://") || n.starts_with("https://") {
+                    fixed.push(n.clone())
+                } else {
+                    fixed.push("asset:${n}")
+                }
+            }
+            let now = h.d.pic_now()
+            let what = h.pic.pics.warm(fixed, PicBox { fit: PIC_WHOLE }, now)
+            h.pic_do(what, false)
+        }
+        return .Yes
+    }
+    .Unknown
 }
 
 /// A load came back. `at` is its job, whose picture `end_job` gives back unless it stays in memory.
@@ -72,8 +180,8 @@ pub fn DroidHost.pic_done<S, Msg>(mut h: DroidHost<S, Msg>, at: u64) needs { Vm,
         j.result = 0
         std.ffi.MutPtr.from_raw<Job>(at).write(j)
     }
-    h.pic_do(what)
-    if h.pic.pics.look(order.wrote) { d.run(d.make(NEW_THREAD, [d.listener(c"java/lang/Runnable", AT_PIC_SWEEP, d.hold(d.words(h.pic.home)))]), THREAD_GO, [0]) }
+    h.pic_do(what, true)
+    if order.source == 0 && h.pic.pics.look(order.wrote) { d.run(d.make(NEW_THREAD, [d.listener(c"java/lang/Runnable", AT_PIC_SWEEP, d.hold(d.words(h.pic.home)))]), THREAD_GO, [0]) }
 }
 
 /// Android needs memory, or the app left the screen. The same listener hears of new settings, whose text begins with a bracket.
@@ -82,8 +190,18 @@ pub fn DroidHost.pic_event<S, Msg>(mut h: DroidHost<S, Msg>, what: u32, args: u6
     // 5: only a little less than usual.
     if word.starts_with("{") || word == "5" { return false }
     let todo = h.pic.pics.empty()
-    h.pic_do(todo)
+    h.pic_do(todo, false)
     false
+}
+
+/// Sets the sample and density options of a decode, and says whether it can get no better.
+priv fn Droid.pic_options(d: Droid, how: u64, w: u32, h: u32, box: PicBox) -> (u32, bool) needs { Vm, std.Unsafe } {
+    let (part, from, to, best) = pic_steps(w, h, box)
+    d.set_int_field(how, PIC_CLASS, c"inSampleSize", part.to_i32())
+    // Android scales from one density to another, and only their ratio counts.
+    d.set_int_field(how, PIC_CLASS, c"inDensity", from.to_i32())
+    d.set_int_field(how, PIC_CLASS, c"inTargetDensity", to.to_i32())
+    (to, best)
 }
 
 /// The picture for the box of the order, held, or 0.
@@ -97,12 +215,8 @@ priv fn Droid.pic_decode(d: Droid, mut o: PicOrder, bytes: u64) -> u64 needs { V
     let w = d.int_field(how, PIC_CLASS, c"outWidth")
     let h = d.int_field(how, PIC_CLASS, c"outHeight")
     if w < 1 || h < 1 { return 0 }
-    let (part, from, to, best) = pic_steps(w.to_u32(), h.to_u32(), o.box())
     d.set_bool_field(how, PIC_CLASS, c"inJustDecodeBounds", false)
-    d.set_int_field(how, PIC_CLASS, c"inSampleSize", part.to_i32())
-    // Android scales from one density to another, and only their ratio counts.
-    d.set_int_field(how, PIC_CLASS, c"inDensity", from.to_i32())
-    d.set_int_field(how, PIC_CLASS, c"inTargetDensity", to.to_i32())
+    let (to, best) = d.pic_options(how, w.to_u32(), h.to_u32(), o.box())
     let picture = d.still(PIC_DECODE, [bytes, 0, n, how])
     if picture == 0 { return 0 }
     // Without one again, or its view would take it for a picture of another size.
@@ -112,6 +226,103 @@ priv fn Droid.pic_decode(d: Droid, mut o: PicOrder, bytes: u64) -> u64 needs { V
     o.best = if best { 1 } else { 0 }
     o.bytes = d.int(picture, PIC_BYTES, [0]).to_u32().to_u64()
     d.hold(picture)
+}
+
+/// The picture of an asset, held, or 0. It is read twice from the APK, once for its size.
+priv fn Droid.pic_asset(d: Droid, mut o: PicOrder) -> u64 needs { Vm, std.Unsafe } {
+    let assets = d.obj(d.get(D_ACTIVITY), ASSETS, [0])
+    if assets == 0 { return 0 }
+    let how = d.make(PIC_OPTIONS, [0])
+    d.set_bool_field(how, PIC_CLASS, c"inJustDecodeBounds", true)
+    let first = d.obj(assets, ASSET, [o.path])
+    if first == 0 { return 0 }
+    let _ = d.still(ART_DECODE_STREAM, [first, 0, how])
+    d.run(first, ART_CLOSE, [0])
+    let w = d.int_field(how, PIC_CLASS, c"outWidth")
+    let h = d.int_field(how, PIC_CLASS, c"outHeight")
+    if w < 1 || h < 1 { return 0 }
+    d.set_bool_field(how, PIC_CLASS, c"inJustDecodeBounds", false)
+    let (to, best) = d.pic_options(how, w.to_u32(), h.to_u32(), o.box())
+    let second = d.obj(assets, ASSET, [o.path])
+    if second == 0 { return 0 }
+    let picture = d.still(ART_DECODE_STREAM, [second, 0, how])
+    d.run(second, ART_CLOSE, [0])
+    if picture == 0 { return 0 }
+    if to != 0 { d.run(picture, PIC_DENSITY, [0]) }
+    o.got_w = d.int(picture, PIC_W, [0]).to_u32().to_u64()
+    o.got_h = d.int(picture, PIC_H, [0]).to_u32().to_u64()
+    o.best = if best { 1 } else { 0 }
+    o.bytes = d.int(picture, PIC_BYTES, [0]).to_u32().to_u64()
+    d.hold(picture)
+}
+
+/// Reads the size of a file picture in the listener of `ImageDecoder`, and sets the target size for this box.
+priv fn Droid.pic_header(d: Droid, at: u64, args: u64) needs { Vm, std.Unsafe } {
+    d.frame()
+    let o = std.ffi.MutPtr.from_raw<PicOrder>(at).read()
+    let info = d.item(args, 1)
+    let size = d.obj(info, ART_INFO_SIZE, [0])
+    if size != 0 {
+        let w = d.int(size, ART_SIZE_W, [0])
+        let h = d.int(size, ART_SIZE_H, [0])
+        if w > 0 && h > 0 {
+            let (tw, th, best) = pic_size(w.to_u32(), h.to_u32(), o.box())
+            let decoder = d.item(args, 0)
+            // A software bitmap takes a density, mipmaps and drawing everywhere.
+            let _ = d.still_run(ART_ALLOCATOR, [decoder, ji(1)])
+            let _ = d.still_run(ART_TARGET_SIZE, [decoder, ji(tw.to_i32()), ji(th.to_i32())])
+            let next = o
+            next.best = if best { 1 } else { 0 }
+            std.ffi.MutPtr.from_raw<PicOrder>(at).write(next)
+        }
+    }
+    d.end_frame()
+}
+
+/// The picture of a file of the app, held, or 0. `ImageDecoder` turns it the right way up and scales it to the box.
+priv fn Droid.pic_file(d: Droid, at: u64, mut o: PicOrder) -> u64 needs { Vm, std.Unsafe } {
+    let file = d.make(PIC_FILE_AT, [o.path])
+    if file == 0 { return 0 }
+    let source = d.still(ART_DECODER_SOURCE, [file])
+    if source == 0 { return 0 }
+    let listener = d.listener(c"android/graphics/ImageDecoder$$OnHeaderDecodedListener", AT_PIC_SIZE, at)
+    let picture = d.still(ART_DECODER_DECODE, [source, listener])
+    if picture == 0 { return 0 }
+    o.best = std.ffi.MutPtr.from_raw<PicOrder>(at).read().best
+    o.got_w = d.int(picture, PIC_W, [0]).to_u32().to_u64()
+    o.got_h = d.int(picture, PIC_H, [0]).to_u32().to_u64()
+    o.bytes = d.int(picture, PIC_BYTES, [0]).to_u32().to_u64()
+    d.run(picture, PIC_DENSITY, [0])
+    std.ffi.MutPtr.from_raw<PicOrder>(at).write(o)
+    d.hold(picture)
+}
+
+/// On the pool: decodes an asset or a file of the app, or reads the header of a picked picture.
+pub fn Droid.pic_work(d: Droid, kind: u32, about: u64, args: u64) needs { Vm, std.Unsafe } {
+    if kind == AT_PIC_SWEEP { d.pic_sweeps(about); return }
+    if kind == AT_PIC_SIZE { d.pic_header(about, args); return }
+    if kind != AT_PIC_WORK { return }
+    d.frame()
+    let j = job_at(about)
+    let o = std.ffi.MutPtr.from_raw<PicOrder>(j.slot).read()
+    let order = o
+    let picture = if o.source == 1 {
+        d.pic_asset(mut order)
+    } else if o.source == 2 {
+        let got = d.pic_file(j.slot, mut order)
+        if got != 0 { order = std.ffi.MutPtr.from_raw<PicOrder>(j.slot).read() }
+        got
+    } else { 0 }
+    if picture != 0 {
+        order.until = u64.MAX
+        if order.mip != 0 { d.run(picture, ART_MIP, [jb(true)]) }
+    }
+    std.ffi.MutPtr.from_raw<PicOrder>(j.slot).write(order)
+    let next = j
+    next.result = picture
+    std.ffi.MutPtr.from_raw<Job>(about).write(next)
+    d.later(AT_DONE, about, 0)
+    d.end_frame()
 }
 
 /// Until when a file is good, 0 when there is none.

@@ -1,0 +1,188 @@
+namespace bone
+
+enum StreamMsg { Got(StreamEvent), Stop, Again }
+
+struct StreamPage {
+    asks: bool = true
+    opens: u32 = 0
+    events: u32 = 0
+    status: u32 = 0
+    headers: Vec<(str, str)> = []
+    bytes: Vec<u8> = []
+    done: bool = false
+    why: NetWhy = .Nothing
+}
+
+priv fn draw_stream(s: StreamPage, mut v: View<StreamMsg>) {
+    v.col("page", Style {}) { v =>
+        v.button("stop", "Stop", .Stop, Style {})
+        v.button("again", "Again", .Again, Style {})
+        if s.asks {
+            v.stream("s", Request { url: "https://a.test/stream" }) { move e => .Got(move e) }
+        }
+    }
+}
+
+priv fn on_stream(mut s: StreamPage, move msg: StreamMsg, mut cmds: Cmds<StreamMsg>) {
+    match move msg {
+        .Got(e) => {
+            s.events += 1
+            match move e {
+                .Open { status, headers } => {
+                    s.opens += 1
+                    s.status = status
+                    s.headers = move headers
+                }
+                .Bytes(b) => { for x in b { s.bytes.push(x) } }
+                .Done => s.done = true
+                .Failed(w) => s.why = w
+            }
+        }
+        .Stop => cmds.cancel("page/s")
+        .Again => s.asks = !s.asks
+    }
+}
+
+priv fn stream_open(mut t: Test<StreamPage, StreamMsg>, token: u32, status: u32, headers: Vec<(str, str)>) {
+    let w = Wire {}
+    w.word(EV_STREAM)
+    w.word(token)
+    w.word(0)
+    w.word(status)
+    w.word(headers.len().to_u32())
+    for h in headers {
+        w.str(h.0)
+        w.str(h.1)
+    }
+    t.feed(w)
+}
+
+priv fn stream_bytes(mut t: Test<StreamPage, StreamMsg>, token: u32, bytes: [u8]) {
+    let w = Wire {}
+    w.word(EV_STREAM)
+    w.word(token)
+    w.word(1)
+    w.bytes(bytes)
+    t.feed(w)
+}
+
+priv fn stream_done(mut t: Test<StreamPage, StreamMsg>, token: u32) {
+    let w = Wire {}
+    w.word(EV_STREAM)
+    w.word(token)
+    w.word(2)
+    t.feed(w)
+}
+
+priv fn stream_failed(mut t: Test<StreamPage, StreamMsg>, token: u32, why: NetWhy) {
+    let w = Wire {}
+    w.word(EV_STREAM)
+    w.word(token)
+    w.word(3)
+    w.str(why.word())
+    t.feed(w)
+}
+
+priv fn stream_token(t: Test<StreamPage, StreamMsg>) -> u32 {
+    for c in t.screen.calls {
+        if c.module == "stream" && c.method == "open" && c.token != 0 { return c.token }
+    }
+    assert false
+    0
+}
+
+test "a stream opens, gives its bytes unchanged and ends" {
+    let t = Test.open<StreamPage, StreamMsg>(StreamPage {}, draw_stream, on_stream)
+    let token = stream_token(t)
+    stream_open(mut t, token, 200, [("Content-Type", "text/plain"), ("X-Test", "1")])
+    assert t.app.state.opens == 1 && t.app.state.status == 200
+    assert t.app.state.headers.len() == 2 && t.app.state.headers[0].0 == "Content-Type"
+    // A character of UTF-8 may be cut between two pieces; both go on as they came.
+    let all = std.bytes.of_str("a🌙b")
+    stream_bytes(mut t, token, all[0..2])
+    stream_bytes(mut t, token, all[2..all.len()])
+    stream_done(mut t, token)
+    assert t.app.state.done
+    assert t.app.state.bytes == all
+    assert t.app.state.events == 4
+    assert t.app.state.why is .Nothing
+}
+
+test "a stream that fails says why and ends" {
+    let t = Test.open<StreamPage, StreamMsg>(StreamPage {}, draw_stream, on_stream)
+    let token = stream_token(t)
+    stream_failed(mut t, token, .Timeout)
+    assert t.app.state.why is .Timeout
+    assert t.app.state.done == false
+    assert t.app.state.events == 1
+}
+
+test "cancelling a stream stops it, and a late piece is not heard" {
+    let t = Test.open<StreamPage, StreamMsg>(StreamPage {}, draw_stream, on_stream)
+    let token = stream_token(t)
+    t.tap("page/stop")
+    assert t.called("stream", "open") == ""
+    stream_bytes(mut t, token, std.bytes.of_str("late"))
+    assert t.app.state.bytes.is_empty()
+    assert t.app.state.events == 0
+    // Left out once, it begins again.
+    t.tap("page/again")
+    t.tap("page/again")
+    assert t.called("stream", "open") != ""
+}
+
+test "stream pieces are at most the limit and lose no byte" {
+    let all = std.bytes.of_str("a🌙b€c")
+    let parts = stream_chunks(all.view_of(), 3)
+    assert parts.len() > 1
+    let back: Vec<u8> = []
+    for p in parts {
+        assert p.len() <= 3
+        for b in p { back.push(b) }
+    }
+    assert back == all
+    assert stream_chunks([], 8).is_empty()
+    let one = stream_chunks(all.view_of(), 0)
+    assert one.len() == 1 && one[0].len() == all.len()
+}
+
+test "headers and addresses obey the rules" {
+    assert stream_header_name_ok("Content-Type")
+    assert stream_header_name_ok("X_Test.1")
+    assert !stream_header_name_ok("")
+    assert !stream_header_name_ok("Bad Name")
+    assert !stream_header_name_ok("Bad:Name")
+    assert stream_header_value_ok("Bearer abc")
+    assert stream_header_value_ok("a\tb")
+    assert !stream_header_value_ok("a\r\nb")
+    assert !stream_header_value_ok("a\u{0}b")
+    let (h, why) = stream_headers([("Accept", "text/plain")], "tok")
+    assert why is .Nothing
+    assert h.len() == 2 && h[0].0 == "Accept"
+    assert h[1].0 == "Authorization" && h[1].1 == "Bearer tok"
+    let (h2, why2) = stream_headers([], "")
+    assert why2 is .Nothing && h2.is_empty()
+    let (_, why3) = stream_headers([("authorization", "Bearer x")], "")
+    assert why3 is .Insecure
+    let (_, why4) = stream_headers([("Proxy-Authorization", "x")], "")
+    assert why4 is .Insecure
+    let (_, why5) = stream_headers([("X-Bad", "a\nb")], "")
+    assert why5 is .BadAddress
+    let (_, why6) = stream_headers([], "bad\rtoken")
+    assert why6 is .Insecure
+    assert stream_url_ok("https://a.test/x") is .Nothing
+    assert stream_url_ok("http://a.test/x") is .Insecure
+    assert stream_url_ok("file:///etc/passwd") is .BadAddress
+    assert stream_url_ok("https://") is .BadAddress
+}
+
+test "a request carries its secret name and silence" {
+    let r = Request { url: "https://a.test/s", method: "POST", body: "x", timeout: 20.0, silence: 5.0, secret: "token", headers: [("X-A", "1")] }
+    let a = net_ask(list_words(r.to_json()))
+    assert a.url == "https://a.test/s"
+    assert a.method == "POST" && a.has_body && a.body == "x"
+    assert a.timeout == 20.0 && a.quiet == 5.0
+    assert a.secret == "token"
+    assert a.headers.len() == 1 && a.headers[0].0 == "X-A"
+    assert a.silence(60.0) == 5.0
+}

@@ -390,141 +390,157 @@ pub fn ota_put_style(mut w: Wire, s: Style) {
             m |= 2097152
             w.num(s.rotate)
         }
-        if s.shadow_y != 0.0 {
+        if s.rotate_x != 0.0 {
             m |= 4194304
+            w.num(s.rotate_x)
+        }
+        if s.rotate_y != 0.0 {
+            m |= 8388608
+            w.num(s.rotate_y)
+        }
+        if s.camera != 1200.0 {
+            m |= 16777216
+            w.num(s.camera)
+        }
+        if s.shadow_y != 0.0 {
+            m |= 33554432
             w.num(s.shadow_y)
         }
         if s.shadow_blur != 0.0 {
-            m |= 8388608
+            m |= 67108864
             w.num(s.shadow_blur)
         }
         if s.shadow_color.argb != 0 {
-            m |= 16777216
+            m |= 134217728
             w.word(s.shadow_color.argb)
         }
         if s.background.argb != 0 {
-            m |= 33554432
+            m |= 268435456
             w.word(s.background.argb)
         }
         if s.gradient_to.argb != 0 {
-            m |= 67108864
+            m |= 536870912
             w.word(s.gradient_to.argb)
         }
         if s.gradient_angle != 180.0 {
-            m |= 134217728
+            m |= 1073741824
             w.num(s.gradient_angle)
         }
-        if s.border_color.argb != 0 {
-            m |= 268435456
-            w.word(s.border_color.argb)
-        }
-        if s.color.argb != 0 {
-            m |= 536870912
-            w.word(s.color.argb)
-        }
-        if s.color_to.argb != 0 {
-            m |= 1073741824
-            w.word(s.color_to.argb)
-        }
-        if s.color_angle != 180.0 {
+        if s.blur != 0.0 {
             m |= 2147483648
-            w.num(s.color_angle)
+            w.num(s.blur)
         }
         w.words[at] = m
     }
     {
         let at = w.reserve_count()
         let m: u32 = 0
-        if s.outline != 0.0 {
+        if s.border_color.argb != 0 {
             m |= 1
+            w.word(s.border_color.argb)
+        }
+        if s.color.argb != 0 {
+            m |= 2
+            w.word(s.color.argb)
+        }
+        if s.color_to.argb != 0 {
+            m |= 4
+            w.word(s.color_to.argb)
+        }
+        if s.color_angle != 180.0 {
+            m |= 8
+            w.num(s.color_angle)
+        }
+        if s.outline != 0.0 {
+            m |= 16
             w.num(s.outline)
         }
         if s.outline_color.argb != 0 {
-            m |= 2
+            m |= 32
             w.word(s.outline_color.argb)
         }
         if s.glow != 0.0 {
-            m |= 4
+            m |= 64
             w.num(s.glow)
         }
         if s.glow_color.argb != 0 {
-            m |= 8
+            m |= 128
             w.word(s.glow_color.argb)
         }
         if s.font_size != UNSET {
-            m |= 16
+            m |= 256
             w.num(s.font_size)
         }
         if s.line_height != UNSET {
-            m |= 32
+            m |= 512
             w.num(s.line_height)
         }
         if s.letter_spacing != UNSET {
-            m |= 64
+            m |= 1024
             w.num(s.letter_spacing)
         }
         if !(s.weight is .Auto) {
-            m |= 128
+            m |= 2048
             w.word(ota_weight_word(s.weight))
         }
         if !(s.font is .System) {
-            m |= 256
+            m |= 4096
             w.word(ota_font_word(s.font))
         }
         if s.italic {
-            m |= 512
+            m |= 8192
         }
         if !(s.line is .None) {
-            m |= 1024
+            m |= 16384
             w.word(ota_line_word(s.line))
         }
         if s.tabular {
-            m |= 2048
+            m |= 32768
         }
         if !(s.text_align is .Auto) {
-            m |= 4096
+            m |= 65536
             w.word(ota_textalign_word(s.text_align))
         }
         if !(s.dir is .Auto) {
-            m |= 8192
+            m |= 131072
             w.word(ota_dir_word(s.dir))
         }
         if s.wrap {
-            m |= 16384
+            m |= 262144
         }
         if !(s.align is .Auto) {
-            m |= 32768
+            m |= 524288
             w.word(ota_align_word(s.align))
         }
         if !(s.align_self is .Auto) {
-            m |= 65536
+            m |= 1048576
             w.word(ota_align_word(s.align_self))
         }
         if !(s.justify is .Auto) {
-            m |= 131072
+            m |= 2097152
             w.word(ota_justify_word(s.justify))
         }
         if !(s.position is .Relative) {
-            m |= 262144
+            m |= 4194304
             w.word(ota_position_word(s.position))
         }
         if !(s.overflow is .Visible) {
-            m |= 524288
+            m |= 8388608
             w.word(ota_overflow_word(s.overflow))
         }
         if s.hidden {
-            m |= 1048576
+            m |= 16777216
         }
         if s.press_opacity != UNSET {
-            m |= 2097152
+            m |= 33554432
             w.num(s.press_opacity)
         }
         if s.press_scale != UNSET {
-            m |= 4194304
+            m |= 67108864
             w.num(s.press_scale)
         }
         if s.press_background.argb != 0 {
-            m |= 8388608
+            m |= 134217728
             w.word(s.press_background.argb)
         }
         w.words[at] = m
@@ -592,44 +608,48 @@ pub fn OtaReader.style(mut r: OtaReader, w: Vec<u32>) -> Style {
         if m & 524288 != 0 { s.move_y = r.num(w) }
         if m & 1048576 != 0 { s.scale = r.num(w) }
         if m & 2097152 != 0 { s.rotate = r.num(w) }
-        if m & 4194304 != 0 { s.shadow_y = r.num(w) }
-        if m & 8388608 != 0 { s.shadow_blur = r.num(w) }
-        if m & 16777216 != 0 { s.shadow_color = Color { argb: r.word(w) } }
-        if m & 33554432 != 0 { s.background = Color { argb: r.word(w) } }
-        if m & 67108864 != 0 { s.gradient_to = Color { argb: r.word(w) } }
-        if m & 134217728 != 0 { s.gradient_angle = r.num(w) }
-        if m & 268435456 != 0 { s.border_color = Color { argb: r.word(w) } }
-        if m & 536870912 != 0 { s.color = Color { argb: r.word(w) } }
-        if m & 1073741824 != 0 { s.color_to = Color { argb: r.word(w) } }
-        if m & 2147483648 != 0 { s.color_angle = r.num(w) }
+        if m & 4194304 != 0 { s.rotate_x = r.num(w) }
+        if m & 8388608 != 0 { s.rotate_y = r.num(w) }
+        if m & 16777216 != 0 { s.camera = r.num(w) }
+        if m & 33554432 != 0 { s.shadow_y = r.num(w) }
+        if m & 67108864 != 0 { s.shadow_blur = r.num(w) }
+        if m & 134217728 != 0 { s.shadow_color = Color { argb: r.word(w) } }
+        if m & 268435456 != 0 { s.background = Color { argb: r.word(w) } }
+        if m & 536870912 != 0 { s.gradient_to = Color { argb: r.word(w) } }
+        if m & 1073741824 != 0 { s.gradient_angle = r.num(w) }
+        if m & 2147483648 != 0 { s.blur = r.num(w) }
     }
     {
         let m = r.word(w)
-        if m & 1 != 0 { s.outline = r.num(w) }
-        if m & 2 != 0 { s.outline_color = Color { argb: r.word(w) } }
-        if m & 4 != 0 { s.glow = r.num(w) }
-        if m & 8 != 0 { s.glow_color = Color { argb: r.word(w) } }
-        if m & 16 != 0 { s.font_size = r.num(w) }
-        if m & 32 != 0 { s.line_height = r.num(w) }
-        if m & 64 != 0 { s.letter_spacing = r.num(w) }
-        if m & 128 != 0 { s.weight = r.weight(w) }
-        if m & 256 != 0 { s.font = r.font(w) }
-        if m & 512 != 0 { s.italic = true }
-        if m & 1024 != 0 { s.line = r.line(w) }
-        if m & 2048 != 0 { s.tabular = true }
-        if m & 4096 != 0 { s.text_align = r.textalign(w) }
-        if m & 8192 != 0 { s.dir = r.dir(w) }
-        if m & 16384 != 0 { s.wrap = true }
-        if m & 32768 != 0 { s.align = r.align(w) }
-        if m & 65536 != 0 { s.align_self = r.align(w) }
-        if m & 131072 != 0 { s.justify = r.justify(w) }
-        if m & 262144 != 0 { s.position = r.position(w) }
-        if m & 524288 != 0 { s.overflow = r.overflow(w) }
-        if m & 1048576 != 0 { s.hidden = true }
-        if m & 2097152 != 0 { s.press_opacity = r.num(w) }
-        if m & 4194304 != 0 { s.press_scale = r.num(w) }
-        if m & 8388608 != 0 { s.press_background = Color { argb: r.word(w) } }
-        if m >> 24 != 0 { r.bad = true }
+        if m & 1 != 0 { s.border_color = Color { argb: r.word(w) } }
+        if m & 2 != 0 { s.color = Color { argb: r.word(w) } }
+        if m & 4 != 0 { s.color_to = Color { argb: r.word(w) } }
+        if m & 8 != 0 { s.color_angle = r.num(w) }
+        if m & 16 != 0 { s.outline = r.num(w) }
+        if m & 32 != 0 { s.outline_color = Color { argb: r.word(w) } }
+        if m & 64 != 0 { s.glow = r.num(w) }
+        if m & 128 != 0 { s.glow_color = Color { argb: r.word(w) } }
+        if m & 256 != 0 { s.font_size = r.num(w) }
+        if m & 512 != 0 { s.line_height = r.num(w) }
+        if m & 1024 != 0 { s.letter_spacing = r.num(w) }
+        if m & 2048 != 0 { s.weight = r.weight(w) }
+        if m & 4096 != 0 { s.font = r.font(w) }
+        if m & 8192 != 0 { s.italic = true }
+        if m & 16384 != 0 { s.line = r.line(w) }
+        if m & 32768 != 0 { s.tabular = true }
+        if m & 65536 != 0 { s.text_align = r.textalign(w) }
+        if m & 131072 != 0 { s.dir = r.dir(w) }
+        if m & 262144 != 0 { s.wrap = true }
+        if m & 524288 != 0 { s.align = r.align(w) }
+        if m & 1048576 != 0 { s.align_self = r.align(w) }
+        if m & 2097152 != 0 { s.justify = r.justify(w) }
+        if m & 4194304 != 0 { s.position = r.position(w) }
+        if m & 8388608 != 0 { s.overflow = r.overflow(w) }
+        if m & 16777216 != 0 { s.hidden = true }
+        if m & 33554432 != 0 { s.press_opacity = r.num(w) }
+        if m & 67108864 != 0 { s.press_scale = r.num(w) }
+        if m & 134217728 != 0 { s.press_background = Color { argb: r.word(w) } }
+        if m >> 28 != 0 { r.bad = true }
     }
     s
 }

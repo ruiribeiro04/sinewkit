@@ -32,16 +32,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Fonts and drawing code in `docs/art`
-
-- `blood.blood` and `make_assets.py` come from [bloodyframes](https://github.com/tuancookiez-hub/bloodyframes), by the same author, who gives them under the MIT licence here.
-- `anton.blood` holds shapes of Anton, and `media/OpenMono-SemiBold.ttf` is a part of OpenMono. Both are under the SIL Open Font License 1.1:
-  see `Anton-OFL.txt` and `media/OpenMono-OFL.txt`.
-
-## Font in `examples/ink`
-
-`Anton-Regular.ttf` is Anton, under the SIL Open Font License 1.1: see `examples/ink/assets/fonts/Anton-OFL.txt`.
-
 ## wasm3
 
 Only apps that take updates (`v.updates`) contain [wasm3](https://github.com/wasm3/wasm3). It is not in this repository: `tools/ota/fetch.py` fetches it.
