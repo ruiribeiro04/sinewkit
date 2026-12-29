@@ -1,27 +1,101 @@
 <p align="center">
-  <img src="assets/banner.webp" width="100%" alt="SinewKit — Native UI for Blood">
+  <a href="https://ruiribeiro04.github.io/sinewkit/"><picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/thread.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/ivory.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/thread.gif">
+    <img width="100%" src="assets/ivory.gif" alt="SinewKit — Native UI for Blood">
+  </picture></a>
 </p>
 
 <p align="center">
-  <img alt="Status · alpha" src="https://img.shields.io/badge/status-alpha-e04c29?style=flat-square">
-  <img alt="Blood 0.0.25" src="https://img.shields.io/badge/Blood-0.0.25-262329?style=flat-square">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-262329?style=flat-square"></a>
+  <a href="#status-and-origins"><img src="assets/badges/stage.svg" alt="stage Alpha"></a>
+  <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="assets/badges/blood.svg" alt="Blood 0.0.25"></a>
+  <a href="#build-for-a-phone"><img src="assets/badges/android.svg" alt="Android ARM64"></a>
+  <a href="https://ruiribeiro04.github.io/sinewkit/#components"><img src="assets/badges/preview.svg" alt="preview Wasm"></a>
+  <a href="LICENSE"><img src="assets/badges/license.svg" alt="license MIT"></a>
 </p>
 
-<p align="center"><a href="https://ruiribeiro04.github.io/sinewkit/">Website &amp; components</a> · <a href="#quick-start">Quick start</a> · <a href="examples/hello/app.blood">Example</a> · <a href="docs/architecture.md">Architecture</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
+<p align="center">
+  <a href="https://ruiribeiro04.github.io/sinewkit/">Website</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#start-with-a-coding-agent">Agent setup</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
 # SinewKit
 
-Build native mobile interfaces in [Blood](https://github.com/anomalyco/blood). Describe a screen once, handle messages in a state update, and move existing views on a frame without rebuilding their layout.
+Build native Android interfaces in [Blood](https://blood-lang.org/). Describe the screen in `draw`, handle input in `on`, and use a **pose** to move an existing view without rebuilding its layout.
 
-SinewKit is an independent, Android-first extension of [Bone Native](https://github.com/tuancookiez-hub/bone-native). It grew out of work on a mobile app that needed interactive card tilt, reliable document storage and streaming responses. It works around current gaps in Blood's mobile tooling by keeping platform bindings and generated FFI declarations inside the framework.
+SinewKit extends [Bone Native](https://github.com/tuancookiez-hub/bone-native) with per-frame transforms, Android painting, document recovery and HTTP streaming. The framework handles the native bindings and generates the FFI declarations for your app.
+
+## Components in WebAssembly
 
 <table>
-<tr><td width="50%"><img width="100%" alt="A card tilts around two axes as its angles change" src="assets/pose.gif"></td><td width="50%"><img width="100%" alt="Tapping One more increments a counter" src="assets/counter.gif"></td></tr>
-<tr><td><strong>Move an existing view</strong><br><a href="bone/pose_tests.blood">Frame and redraw tests</a></td><td><strong>Handle a message</strong><br><a href="examples/hello/app_tests.blood">Counter test</a></td></tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://ruiribeiro04.github.io/sinewkit/#motion"><picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="assets/pose.webp">
+        <img width="100%" src="assets/pose.gif" alt="A card turning about two axes with its live angles">
+      </picture></a><br>
+      <a href="https://ruiribeiro04.github.io/sinewkit/#motion"><strong>Try Tilt ↗</strong></a>
+    </td>
+    <td width="50%" align="center">
+      <a href="https://ruiribeiro04.github.io/sinewkit/#button"><picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="assets/counter.webp">
+        <img width="100%" src="assets/counter.gif" alt="The counter increases with each tap and returns to zero">
+      </picture></a><br>
+      <a href="https://ruiribeiro04.github.io/sinewkit/#button"><strong>Try Button ↗</strong></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://ruiribeiro04.github.io/sinewkit/#switch"><picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="assets/switch.webp">
+        <img width="100%" src="assets/switch.gif" alt="Light and dark samples follow a Boolean value">
+      </picture></a><br>
+      <a href="https://ruiribeiro04.github.io/sinewkit/#switch"><strong>Try Switch ↗</strong></a>
+    </td>
+    <td width="50%" align="center">
+      <a href="https://ruiribeiro04.github.io/sinewkit/#slider"><picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="assets/slider.webp">
+        <img width="100%" src="assets/slider.gif" alt="Amplitude changes as the slider moves">
+      </picture></a><br>
+      <a href="https://ruiribeiro04.github.io/sinewkit/#slider"><strong>Try Slider ↗</strong></a>
+    </td>
+  </tr>
 </table>
 
-The GIFs capture the [WebAssembly previews](https://ruiribeiro04.github.io/sinewkit/#components). The [static version](assets/still.webp) shows both controls without motion.
+These recordings pair each control with its live output. The [compiled Blood module](web/web.blood) runs the tilt calculation and passes control events through the framework’s test host. The browser draws the previews. Run [Hello](examples/hello/app.blood) on Android to try native rendering and haptics.
+
+[Open the component lab](https://ruiribeiro04.github.io/sinewkit/#components) · [View stills](assets/still.webp) · [Inspect the Wasm tests](tools/web_test.mjs)
+
+<details>
+<summary>Build the browser previews locally</summary>
+
+To rebuild locally, install Blood 0.0.25, Clang and wasm-ld on PATH. Use Node.js 20+ for the smoke test.
+
+```sh
+bash tools/web.sh
+node tools/web_test.mjs
+python3 -m http.server 8000 --directory docs
+```
+
+Open [localhost:8000](http://localhost:8000/). The checked-in module is served directly by GitHub Pages.
+
+</details>
+
+## Quick start
+
+Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), Clang, Python 3.10+ and Bash. The host checks need no phone.
+
+```sh
+git clone https://github.com/ruiribeiro04/sinewkit.git
+cd sinewkit
+bash tools/check.sh
+```
+
+The check selects Hello, regenerates the workspace and FFI declarations, runs the Python tooling tests, checks Blood types and runs the framework and example tests. Switching apps rewrites generated files. Use a separate checkout for concurrent builds.
 
 ## Start with a coding agent
 
@@ -36,31 +110,7 @@ build the debug APK if the Android toolchain is available.
 
 [Review the instructions](agent.txt) before running them.
 
-## Components in WebAssembly
-
-Try [Tilt](https://ruiribeiro04.github.io/sinewkit/#motion), [Button](https://ruiribeiro04.github.io/sinewkit/#button), [Switch](https://ruiribeiro04.github.io/sinewkit/#switch) and [Slider](https://ruiribeiro04.github.io/sinewkit/#slider). The [Blood module](web/web.blood) runs the pose math, framework view code and message handlers. The browser supplies the controls and paints the results. Native Android rendering and haptics require a device.
-
-To rebuild locally, install Blood 0.0.25, Clang and wasm-ld on PATH. Use Node.js 20+ for the smoke test.
-
-```sh
-bash tools/web.sh
-node tools/web_test.mjs
-python3 -m http.server 8000 --directory docs
-```
-
-Open [localhost:8000](http://localhost:8000/). The checked-in module is served directly by GitHub Pages.
-
-## Quick start
-
-Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), Clang, Python 3.10+ and Bash. The host checks need no phone.
-
-```sh
-git clone https://github.com/ruiribeiro04/sinewkit.git
-cd sinewkit
-bash tools/check.sh
-```
-
-The check selects Hello, regenerates the workspace and FFI declarations, runs the Python tooling tests, checks Blood types and runs the framework and example tests. Switching apps rewrites generated files. Use a separate checkout for concurrent builds.
+## From a tap to a frame
 
 ### Follow a tap
 
@@ -87,6 +137,8 @@ assert p.rotate_y == 20.0 && p.rotate_x == 10.0
 
 Pass the user's reduced-motion preference as the last argument to keep the original pose. See [integration notes](docs/architecture.md#using-tilt) before adding this to Hello.
 
+The [frame regression test](bone/pose_tests.blood) checks that a moving card sends one pose update and zero tree changes. It also checks that the next full draw agrees with the frame. Use a full draw whenever the layout or content changes.
+
 ## Build for a phone
 
 | Target | Command | Scope |
@@ -98,7 +150,7 @@ See the [Android toolchain guide](docs/architecture.md#android-toolchain) for co
 
 To start a separate project, run `python3 tools/new.py ../my-app --no-run` and then `bash tools/android.sh ../my-app`. The generator stages external sources under `build/app`.
 
-## What to explore
+## Source guide
 
 | Area | Implementation | Checks |
 | --- | --- | --- |
